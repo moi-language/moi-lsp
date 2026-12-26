@@ -60,7 +60,7 @@ legacy_build() {
     server=ff5f3200754cf6b92e734f5bae2181f88e28283e
     compiler=cb7691fc9ceabe28c358f3233273bf8bf39720ad
     version=0.1.0-preview.6
-    fetch "https://codeload.github.com/moislang/snova-lsp/tar.gz/$server" lsp \
+    fetch "https://codeload.github.com/moislang/moi-lsp/tar.gz/$server" lsp \
         a0d686cdd3f7fd919daf1f633f86bdf78367698f1f2b4067b6507a4b122b04af
     fetch "https://codeload.github.com/moislang/moil/tar.gz/$compiler" source \
         075df75a5eaebd22c34a557b76132e242b92f9d3f753114735974c6daedb6b15
@@ -117,7 +117,7 @@ main() {
 
 download() {
     release=${MOIS_LSP_VERSION:-}
-    base=https://github.com/moislang/snova-lsp/releases
+    base=https://github.com/moislang/moi-lsp/releases
     if [ -n "$release" ]; then
         release=${release#v}
         case "$release" in ''|*[!0-9a-z.-]*) fail "Invalid LSP version" ;; esac
@@ -131,7 +131,7 @@ download() {
     if [ "$code" = 404 ] && [ -z "$release" ]; then
         # A stable release missing its manifest must never trigger a downgrade.
         latest=$(curl --proto '=https' --proto-redir '=https' -sSL --retry 3 \
-            -w '%{http_code}' -o /dev/null https://api.github.com/repos/moislang/snova-lsp/releases/latest)
+            -w '%{http_code}' -o /dev/null https://api.github.com/repos/moislang/moi-lsp/releases/latest)
         [ "$latest" = 404 ] || fail "Cannot verify the latest release manifest"
         [ "$platform" = darwin-aarch64 ] || fail "No stable release for $platform. Use MOIS_LSP_BINARY."
         legacy_build
