@@ -39,7 +39,7 @@ try {
         if (!(Test-Path -LiteralPath $Binary -PathType Leaf)) { throw 'Invalid local binary' }
         Copy-Item -LiteralPath $Binary -Destination $server
     } else {
-        $base = 'https://github.com/moislang/snova-lsp/releases'
+        $base = 'https://github.com/moislang/moi-lsp/releases'
         if ($Version) {
             $Version = $Version.TrimStart('v')
             $base += "/download/v$Version"

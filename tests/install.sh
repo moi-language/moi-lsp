@@ -16,7 +16,7 @@ cat >mocks/curl <<'MOCK'
 #!/bin/sh
 set -eu
 while [ "$1" != -o ]; do shift; done
-[ "$3" = "https://github.com/moislang/snova-lsp/releases/$EXPECTED/${3##*/}" ] || exit 1
+[ "$3" = "https://github.com/moislang/moi-lsp/releases/$EXPECTED/${3##*/}" ] || exit 1
 case "${3##*/}" in
     SHA256SUMS) cp "$DIST/SHA256SUMS" "$2"; printf 200 ;;
     mois-lsp-*.tar.gz)

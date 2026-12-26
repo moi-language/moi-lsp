@@ -7,14 +7,14 @@ Language server for Moislang (`.moi`). The server is written in Moislang and spe
 The POSIX installer selects Linux x86-64, Linux ARM64 or Apple Silicon macOS from the host. Downloads require a release whose SHA256SUMS contains that exact archive. Earlier releases only contain the macOS archive. For a prerelease, select its exact version or use a trusted local build.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/moislang/snova-lsp/master/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/moislang/moi-lsp/master/install.sh | sh
 "$HOME/.local/bin/mois-lsp" --self-test
 ```
 
 To select a published version, including a prerelease, set `MOIS_LSP_VERSION` on the receiving shell. Replace the example tag with an available release.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/moislang/snova-lsp/master/install.sh | MOIS_LSP_VERSION=v1.1.0 sh
+curl -fsSL https://raw.githubusercontent.com/moislang/moi-lsp/master/install.sh | MOIS_LSP_VERSION=v1.1.0 sh
 ```
 
 The installer checks the archive against the release SHA-256 manifest and runs the server self-test before replacing the executable. Until the first stable release, the default installation builds a pinned source snapshot using Apple Command Line Tools (`xcode-select --install`). Explicit versions always require a binary release. Add `$HOME/.local/bin` to PATH or configure the absolute path in your editor, then restart its language server.
@@ -22,7 +22,7 @@ The installer checks the archive against the release SHA-256 manifest and runs t
 To remove only the server, run
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/moislang/snova-lsp/master/uninstall.sh | sh
+curl -fsSL https://raw.githubusercontent.com/moislang/moi-lsp/master/uninstall.sh | sh
 ```
 
 For a custom location, replace `| sh` in both commands with `| PREFIX="$HOME/tools" sh`. This installs into `$HOME/tools/bin`. Neither script edits shell profiles or editor settings.

@@ -18,7 +18,7 @@ trap 'rm -rf "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
 cd "$stage"
 archive=mois-lsp-darwin-aarch64.tar.gz
-repo=moislang/snova-lsp
+repo=moislang/moi-lsp
 gh run download 49975616192 -R "$repo" -n editor-plugins -D editors
 gh release download v1.1.0 -R "$repo" -p "$archive"
 shasum -a 256 -c <<EOF
