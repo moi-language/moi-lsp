@@ -114,7 +114,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 35
     env:
-      EDITOR_REVISION: 3325519819e668cef7c17a1caab297da291a193a
+      EDITOR_REVISION: 4b79679a79cce9cfff397be943d8c8bba69efdc6
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
