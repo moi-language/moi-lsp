@@ -106,6 +106,7 @@ class Server {
         if name == "textDocument/didChange" { didChange(message.find("params")); return }
         if name == "textDocument/didSave" { didSave(message.find("params")); return }
         if name == "textDocument/didClose" { didClose(message.find("params")); return }
+        if name == "textDocument/inlayHint" { inlayHints(id, message.find("params")); return }
         if name == "textDocument/hover" { hover(id, message.find("params")); return }
         if name == "textDocument/definition" { definition(id, message.find("params")); return }
         if name == "textDocument/references" || name == "textDocument/implementation" { references(id, message.find("params"), name == "textDocument/implementation"); return }
@@ -1097,14 +1098,90 @@ class Server {
         writer.endObject()
     }
 
-    private method writeParameters(writer: JsonWriter, label: string, doc: string): void {
+    private method literalStart(facts: FileFacts, from: int, until: int): int {
+        var first = facts.tokenBefore(from) + 1
+        var last = facts.tokenBefore(until)
+        while first <= last && trivia(facts.tokens[first].kind) { first = first + 1 }
+        while last >= first && trivia(facts.tokens[last].kind) { last = last - 1 }
+        if first > last { return -1 }
+        let at = facts.tokens[first].start
+        let kind = facts.tokens[first].kind
+        if first == last && (kind == lspTokenId(LspTokenKind.True) || kind == lspTokenId(LspTokenKind.False) || kind == lspTokenId(LspTokenKind.StringLiteral) || kind == lspTokenId(LspTokenKind.Character)) { return at }
+        if facts.bytes[at] == 45 || facts.bytes[at] == 43 { first = first + 1 }
+        if first > last || facts.tokens[first].kind != lspTokenId(LspTokenKind.Integer) { return -1 }
+        if first == last { return at }
+        if last == first + 2 && facts.tokens[first + 1].kind == lspTokenId(LspTokenKind.Dot) && facts.tokens[last].kind == lspTokenId(LspTokenKind.Integer) { return at }
+        return -1
+    }
+
+    private method trivia(kind: int): bool {
+        return kind == lspTokenId(LspTokenKind.LineComment) || kind == lspTokenId(LspTokenKind.BlockComment)
+    }
+
+    private method inlayHints(id: JsonValue, params: JsonValue): void {
+        let document = documentOf(params)
+        if document.uri == "" { Frames.write(Protocol.respond(id, "[]")); return }
+        let facts = document.facts
+        let start = lspFind(params.find("range"), "start")
+        let end = lspFind(params.find("range"), "end")
+        let low = lspOffset(facts, start.find("line").number, start.find("character").number)
+        let high = lspOffset(facts, end.find("line").number, end.find("character").number)
+        let query = Query()
+        query.documents = documents
+        query.modules = modules
+        let writer = JsonWriter()
         writer.beginArray()
+        for call in facts.calls {
+            if call.close < low || call.open >= high { continue }
+            var parts: string[] = []
+            var rest = -1
+            var resolved = false
+            var left = call.open + 1
+            var i = 0
+            while i <= call.commas.len() {
+                var right = call.close
+                if i < call.commas.len() { right = call.commas[i] }
+                let at = literalStart(facts, left, right)
+                if at >= low && at < high {
+                    if !resolved {
+                        let info = query.callSignature(facts, call, call.open)
+                        parts = parameterParts(info.label)
+                        rest = info.restIndex
+                        resolved = true
+                    }
+                    var slot = i
+                    if rest >= 0 && i > rest { slot = rest }
+                    if slot < parts.len() {
+                        let part = lspTrim(parts[slot])
+                        let colon = lspIndex(part, ":")
+                        if colon > 0 {
+                            let name = lspTrim(lspSlice(part, 0, colon))
+                            writer.beginObject()
+                            writer.key("position")
+                            Protocol.writePosition(writer, facts, at)
+                            writer.keyString("label", name + ":")
+                            writer.keyInt("kind", 2)
+                            writer.keyBool("paddingRight", true)
+                            writer.keyString("tooltip", part)
+                            writer.endObject()
+                        }
+                    }
+                }
+                left = right + 1
+                i = i + 1
+            }
+        }
+        writer.endArray()
+        Frames.write(Protocol.respond(id, writer.text()))
+    }
+
+    private method parameterParts(label: string): string[] {
+        var parts: string[] = []
         let open = lspIndex(label, "(")
         let close = lspLastIndex(label, ")")
         if open >= 0 && close > open + 1 {
             let inside = lspSlice(label, open + 1, close)
             let bytes = textBytes(inside)
-            var parts: string[] = []
             var depth = 0
             var start = 0
             var cursor = 0
@@ -1118,18 +1195,24 @@ class Server {
                 cursor = cursor + 1
             }
             parts.push(lspPart(bytes, start, cursor))
-            var index = 0
-            while index < parts.len() {
-                let part = lspTrim(parts[index])
-                if part != "" {
-                    writer.beginObject()
-                    writer.keyString("label", part)
-                    let colon = lspIndex(part, ":")
-                    if colon > 0 { Moidoc.write(writer, doc, lspTrim(lspSlice(part, 0, colon))) }
-                    writer.endObject()
-                }
-                index = index + 1
+        }
+        return parts
+    }
+
+    private method writeParameters(writer: JsonWriter, label: string, doc: string): void {
+        writer.beginArray()
+        let parts = parameterParts(label)
+        var index = 0
+        while index < parts.len() {
+            let part = lspTrim(parts[index])
+            if part != "" {
+                writer.beginObject()
+                writer.keyString("label", part)
+                let colon = lspIndex(part, ":")
+                if colon > 0 { Moidoc.write(writer, doc, lspTrim(lspSlice(part, 0, colon))) }
+                writer.endObject()
             }
+            index = index + 1
         }
         writer.endArray()
     }

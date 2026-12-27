@@ -19,6 +19,7 @@ class HoverInfo {
 }
 
 class SourceSpan {
+    public var ownerDetail: string = ""
     public var restIndex: int = -1
     public var doc: string = ""
     public var found: bool = false
@@ -104,7 +105,10 @@ class Query {
                 result.label = result.label + ": " + memberDetail(entry.facts.symbols[owner].detail, instance, symbol.constructorResult, "")
             }
         }
+        if symbol.kind == lspSymbolId(LspSymbolKind.Variant) { result.label = name + "." + result.label }
+        if symbol.isConstructor || symbol.kind == lspSymbolId(LspSymbolKind.Variant) { result.ownerDetail = entry.facts.symbols[owner].detail }
         result.doc = symbol.doc
+        if symbol.isConstructor && result.doc == "" { result.doc = entry.facts.symbols[owner].doc }
         result.found = true
         return result
     }
@@ -127,20 +131,21 @@ class Query {
                 if use >= 0 {
                     let item = lspIdentUseAt(facts.uses, use)
                     found = true
-                    if item.receiver == "" {
-                        for call in facts.calls {
-                            if call.useIndex == use {
-                                let location = facts.lineIndex(call.open)
-                                let signatureInfo = signature(facts, location, facts.positionCharacter(call.open))
-                                if signatureInfo.found && lspStarts(signatureInfo.label, item.name + call.typeArgs + "(") && lspContains(signatureInfo.label, "): Result<") {
-                                    let hoverInfo = HoverInfo()
-                                    hoverInfo.found = true
-                                    hoverInfo.markdown = "```moislang\n" + signatureInfo.label + "\n```"
-                                    if signatureInfo.doc != "" { hoverInfo.markdown = hoverInfo.markdown + "\n\n" + Moidoc.render(signatureInfo.doc, "") }
-                                    return hoverInfo
+                    for call in facts.calls {
+                        if call.useIndex == use {
+                            let signatureInfo = callSignature(facts, call, call.open)
+                            if signatureInfo.found && lspContains(signatureInfo.label, "(") {
+                                let hoverInfo = HoverInfo()
+                                hoverInfo.found = true
+                                var signatureLabel = signatureInfo.label
+                                if signatureInfo.ownerDetail != "" {
+                                    signatureLabel = hoverType(facts, item.start, signatureInfo.ownerDetail) + "\n" + signatureLabel
                                 }
-                                break
+                                hoverInfo.markdown = "```moislang\n" + signatureLabel + "\n```"
+                                if signatureInfo.doc != "" { hoverInfo.markdown = hoverInfo.markdown + "\n\n---\n\n" + Moidoc.render(signatureInfo.doc, "") }
+                                return hoverInfo
                             }
+                            break
                         }
                     }
                     if item.targetKind == 1 {
@@ -152,7 +157,7 @@ class Query {
                         var label = item.name
                         if foreign.found { label = hoverType(facts, item.start, foreign.label) }
                         markdown = "```moislang\n" + label + "\n```"
-                        if foreign.doc != "" { markdown = markdown + "\n\n" + Moidoc.render(foreign.doc, "") }
+                        if foreign.doc != "" { markdown = markdown + "\n\n---\n\n" + Moidoc.render(foreign.doc, "") }
                     }
                 }
             }
@@ -227,61 +232,73 @@ class Query {
     }
 
     public method signature(facts: FileFacts, line: int, character: int): SourceSpan {
-        let span = SourceSpan()
+        var span = SourceSpan()
         let offset = facts.offsetAt(line, character)
         var index = 0
         var nearest = -1
         while index < facts.calls.len() {
             let call = lspCallSiteAt(facts.calls, index)
             if offset >= call.open && offset <= call.close && call.open > nearest {
-                let active = activeParameter(call, offset)
-                let use = lspIdentUseAt(facts.uses, call.useIndex)
-                var symbol = -1
-                if use.targetKind == 1 { symbol = use.targetIndex }
-                if symbol >= 0 && facts.symbols[symbol].kind == lspSymbolId(LspSymbolKind.Class) {
-                    let ctor = facts.constructorOf(symbol)
-                    if ctor >= 0 && facts.symbols[ctor].isPrivate && facts.enclosingOwner(offset) != symbol {
-                        index = index + 1
-                        continue
-                    }
-                    if ctor >= 0 { symbol = ctor }
-                }
-                span.doc = ""
-                span.restIndex = -1
-                if symbol >= 0 {
-                    span.doc = facts.symbols[symbol].doc
-                    span.restIndex = facts.symbols[symbol].restIndex
-                }
-                var label = call.name
-                if symbol >= 0 {
-                    label = facts.symbols[symbol].detail
-                    let owner = facts.symbols[symbol].owner
-                    if facts.symbols[symbol].isConstructor {
-                        label = memberDetail(facts.symbols[owner].detail, call.typeArgs, label, "")
-                        label = call.name + call.typeArgs + lspSlice(label, lspIndex(label, "("), lspSize(label))
-                        if facts.symbols[symbol].constructorResult != "" {
-                            label = label + ": " + memberDetail(facts.symbols[owner].detail, call.typeArgs, facts.symbols[symbol].constructorResult, "")
-                        }
-                    } else if owner >= 0 {
-                        label = memberDetail(facts.symbols[owner].detail, receiverType(facts, use.receiver, offset), label, call.typeArgs)
-                    } else { label = memberDetail("", "", label, call.typeArgs) }
-                } else {
-                    let foreign = imported(facts, use, call.typeArgs, true)
-                    if foreign.found {
-                        label = foreign.label
-                        span.doc = foreign.doc
-                        span.restIndex = foreign.restIndex
-                    }
-                }
-                if label == "" { label = call.name }
-                span.found = true
-                span.start = active
-                if span.restIndex >= 0 && active > span.restIndex { span.start = span.restIndex }
-                span.label = label
+                span = callSignature(facts, call, offset)
                 nearest = call.open
             }
             index = index + 1
         }
+        return span
+    }
+
+    public method callSignature(facts: FileFacts, call: CallSite, offset: int): SourceSpan {
+        let span = SourceSpan()
+        let active = activeParameter(call, offset)
+        let use = lspIdentUseAt(facts.uses, call.useIndex)
+        var symbol = -1
+        if use.targetKind == 1 { symbol = use.targetIndex }
+        if symbol >= 0 && facts.symbols[symbol].kind == lspSymbolId(LspSymbolKind.Class) {
+            let ctor = facts.constructorOf(symbol)
+            if ctor >= 0 && facts.symbols[ctor].isPrivate && facts.enclosingOwner(offset) != symbol {
+                return span
+            }
+            if ctor >= 0 { symbol = ctor }
+        }
+        span.doc = ""
+        span.restIndex = -1
+        if symbol >= 0 {
+            span.doc = facts.symbols[symbol].doc
+            span.restIndex = facts.symbols[symbol].restIndex
+        }
+        var label = call.name
+        if symbol >= 0 {
+            label = facts.symbols[symbol].detail
+            let owner = facts.symbols[symbol].owner
+            if owner >= 0 && (facts.symbols[symbol].isConstructor || facts.symbols[symbol].kind == lspSymbolId(LspSymbolKind.Variant)) {
+                span.ownerDetail = facts.symbols[owner].detail
+                if span.doc == "" && facts.symbols[symbol].isConstructor { span.doc = facts.symbols[owner].doc }
+            }
+            if facts.symbols[symbol].kind == lspSymbolId(LspSymbolKind.Variant) && owner >= 0 {
+                label = facts.symbols[owner].name + "." + label
+            } else if facts.symbols[symbol].isConstructor {
+                label = memberDetail(facts.symbols[owner].detail, call.typeArgs, label, "")
+                label = call.name + call.typeArgs + lspSlice(label, lspIndex(label, "("), lspSize(label))
+                if facts.symbols[symbol].constructorResult != "" {
+                    label = label + ": " + memberDetail(facts.symbols[owner].detail, call.typeArgs, facts.symbols[symbol].constructorResult, "")
+                }
+            } else if owner >= 0 {
+                label = memberDetail(facts.symbols[owner].detail, receiverType(facts, use.receiver, offset), label, call.typeArgs)
+            } else { label = memberDetail("", "", label, call.typeArgs) }
+        } else {
+            let foreign = imported(facts, use, call.typeArgs, true)
+            if foreign.found {
+                label = foreign.label
+                span.ownerDetail = foreign.ownerDetail
+                span.doc = foreign.doc
+                span.restIndex = foreign.restIndex
+            }
+        }
+        if label == "" { label = call.name }
+        span.found = true
+        span.start = active
+        if span.restIndex >= 0 && active > span.restIndex { span.start = span.restIndex }
+        span.label = label
         return span
     }
 
@@ -486,10 +503,24 @@ class Query {
     }
 
     private method symbolMarkdown(facts: FileFacts, symbol: Symbol, start: int): string {
-        var text = "```moislang\n" + hoverType(facts, start, symbol.detail) + "\n```"
+        var label = hoverType(facts, start, symbol.detail)
+        if symbol.kind == lspSymbolId(LspSymbolKind.Variant) && symbol.owner >= 0 {
+            label = facts.symbols[symbol.owner].name + "." + label
+        }
+        if symbol.kind == lspSymbolId(LspSymbolKind.Enum) || symbol.kind == lspSymbolId(LspSymbolKind.Class) {
+            var members = ""
+            for member in facts.symbols {
+                if member.owner >= 0 && facts.symbols[member.owner].start == symbol.start && (member.kind == lspSymbolId(LspSymbolKind.Variant) || (member.isConstructor && member.isPrivate == false)) {
+                    if members != "" { members = members + ",\n" }
+                    members = members + "    " + member.detail
+                }
+            }
+            if members != "" { label = label + " {\n" + members + "\n}" }
+        }
+        var text = "```moislang\n" + label + "\n```"
         if symbol.detail == "" { text = "```moislang\n" + symbol.name + "\n```" }
-        if facts.packageName != "" { text = text + "\n\n`" + facts.packageName + "`" }
-        if symbol.doc != "" { text = text + "\n\n" + Moidoc.render(symbol.doc, "") }
+        if facts.packageName != "" { text = text + "\n\n**Package** `" + facts.packageName + "`" }
+        if symbol.doc != "" { text = text + "\n\n---\n\n" + Moidoc.render(symbol.doc, "") }
         return text
     }
 

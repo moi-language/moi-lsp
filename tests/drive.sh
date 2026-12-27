@@ -592,6 +592,8 @@ func main(): int {
     sig = at("signatureHelp", span(method, "c.sum(")["end"])["signatures"][0]
     check("line Moidoc", "Combina dois valores" in sig.get("documentation", {}).get("value","") and
           sig["parameters"][0]["documentation"]["value"] == "Primeiro")
+    check("method hover parameters", "sum(x: int, y: int)" in at("hover", position(method, "sum(1)"))["contents"]["value"])
+    check("parameter hint capability", caps.get("inlayHintProvider"))
     check("lens capability", caps["codeLensProvider"]["resolveProvider"])
     lenses = request("textDocument/codeLens", {"textDocument":{"uri":uri}})["result"]
     lens = next(x for x in lenses if x["data"]["name"] == "sum")
@@ -634,6 +636,12 @@ class User {
     check("field shadowed by parameter", at("definition", field)["range"]["start"] == position(ctor,"id: int64"))
     sig = at("signatureHelp", span(ctor, "User(")["end"])["signatures"][0]
     check("constructor signature", sig["label"] == "User(id: int64)")
+    check("constructor hover parameters", "User(id: int64)" in at("hover", position(ctor, "User(42)"))["contents"]["value"])
+    def hints(text, needle):
+        return request("textDocument/inlayHint", {"textDocument": {"uri": uri}, "range": span(text, needle)})["result"]
+    ctor_hints = hints(ctor, "User(42)")
+    check("constructor argument hint", len(ctor_hints) == 1 and ctor_hints[0]["label"] == "id:" and
+          ctor_hints[0]["position"] == position(ctor, "42") and ctor_hints[0]["kind"] == 2)
     errors = change(56, ctor.replace("User(42)", "User()"))
     check("constructor arity", any(d["code"] == 4006 and "expects 1 argument" in d["message"] for d in errors))
     args = 'package demo\nimport moilang.library.runtime.process.ProcessArguments\nfunc main(): int { let t = ProcessArguments.named("type") return 0 }\n'
@@ -1264,6 +1272,7 @@ public class User {
     def hover_text(text, name):
         return (at("hover", position(text, name)) or {}).get("contents", {}).get("value", "")
     doc = hover_text(model, "User {")
+    check("documentation order", doc.index("**Returns**") < doc.index("**Example**"))
     check("compact tagged Moidoc", "**Example**" in doc and "User(23)" in doc and "**Returns** User" in doc)
     doc = hover_text(model, "Array<Car>")
     check("specialized library hover and fence", "```moislang\nclass Array<Car>" in doc and "Resizable" in doc)
@@ -1372,6 +1381,25 @@ func recover(result: Result<int, Error>): Result<int, Error> {
 }
 """
             check("generic variant callback", not change(149, callbacks))
+
+    literals = """package demo
+enum Problem { Invalid(int), Empty }
+class Example {
+    public method show(name: string, amount: float64, flag: bool, id: int): int { return id }
+}
+func main(): int {
+    let e = Example()
+    let problem = Problem.Invalid(12)
+    return e.show("😀", -2.5, true, 2 + 3)
+}
+"""
+    change(150, literals)
+    shown = hints(literals, 'show("😀", -2.5, true, 2 + 3)')
+    check("primitive hints and UTF-16 offsets", [(h["label"], h["position"]) for h in shown] ==
+          [(name + ":", position(literals, value)) for name, value in [("name", '"😀"'), ("amount", "-2.5"), ("flag", "true")]])
+    check("range filters argument hints", [h["label"] for h in hints(literals, "-2.5")] == ["amount:"])
+    check("qualified variant hover", "Problem.Invalid(int)" in at("hover", position(literals, "Invalid(12)"))["contents"]["value"])
+    check("enum hover members", "Invalid(int)" in at("hover", position(literals, "Problem {"))["contents"]["value"])
 
     # The same class visibility applies to every namespace, even for an
     # unused import and when the provider is opened after its consumer.
