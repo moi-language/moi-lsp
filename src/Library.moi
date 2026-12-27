@@ -50,7 +50,9 @@ class Library {
     public static method visible(origin: FileFacts, owner: FileFacts, symbol: Symbol): bool {
         if symbol.isPrivate { return false }
         if symbol.projectLocal == false { return true }
-        if origin.projectRoot == "" && owner.projectRoot == "" { return origin.packageName == owner.packageName }
+        if origin.projectRoot == "" && owner.projectRoot == "" {
+            return origin.sourceDirectory != "" && origin.sourceDirectory == owner.sourceDirectory && origin.packageName == owner.packageName
+        }
         return origin.projectRoot == owner.projectRoot
     }
 

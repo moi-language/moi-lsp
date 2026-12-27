@@ -109,6 +109,7 @@ class ImportDecl {
 public class FileFacts {
     public var analysisHeaders: string = ""
     public var projectRoot: string = ""
+    public var sourceDirectory: string = ""
     public var analysisUri: string = ""
     public var receiverDot: int = -1
     public var receiverType: string = ""

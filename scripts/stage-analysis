@@ -15,9 +15,20 @@ module() {
             s/^import mois\.compiler\.\([^.]*\).*/import mois.lsp.Analyzer_\1/
         ' | LC_ALL=C sort -u
         for source do
-            # The pinned preview still rejects a namespace in its single-file
-            # parser. Keep only the retired builtin check, as in current Moil.
-            sed '/^package /d; /^import /d; s/if retired || second < token && isWord(.*$/if retired {/' "$source"
+            # Backport the removal of phase 44 from the pinned preview.
+            # Keep the independent retired-builtin diagnostic (phase 49).
+            sed '
+                /^package /d
+                /^import /d
+                /if retired || second < token && isWord(/,/if retired { cx.error_phase = 49 }/ {
+                    s/if retired || second < token && isWord(.*$/if retired {/
+                    /cx.error_phase = 44$/d
+                    s/if retired { cx.error_phase = 49 }/cx.error_phase = 49/
+                }
+                /if cx.error_phase == 44 { code = 4028 }/d
+                /if code == 4028 { return "mois.compiler is internal/d
+                /if cx.error_phase == 44 { Console.print("error\[MOISL4028\]/d
+            ' "$source"
             echo
         done
     } > "$out/$name.moi"
@@ -33,3 +44,8 @@ for dir in */; do
     [ -f "$1" ] || continue
     module "Analyzer_${dir%/}" "$@"
 done
+# Fail closed if a different preview reintroduces the obsolete diagnostic.
+if grep -nE 'mois\.compiler is internal|code = 4028|error_phase = 44$' "$out"/Analyzer_*.moi "$out"/AnalysisResult.moi; then
+    echo "Unsupported compiler preview with obsolete import restrictions" >&2
+    exit 1
+fi

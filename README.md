@@ -119,7 +119,9 @@ When Moil returns a whole line for error 3001, the server uses the compiler's na
 
 The build indexes classes, functions, interfaces, structs and traits from the selected Moil checkout under `bootstrap/library`. Member signatures are parsed on demand. The executable includes this snapshot and the intrinsic `Runtime`, `Console` and `Reflection` APIs. No compiler process or library checkout is needed for completion. Rebuild to refresh the snapshot.
 
-The server links the compiler analysis API privately. Applications can import standard library packages and project dependencies. Imports under `builtin.*` are rejected with MOISL4033. Compiler classes follow the same visibility rules as other classes. The editor uses the nearest `moislang.properties` to identify the project and falls back to the package when neither file has a project root. Only public classes are offered to other projects.
+The server links the compiler analysis API privately. Imports under `builtin.*` are rejected with MOISL4033. Compiler classes follow the same visibility rules as other classes. A private class stays in its file, an unmarked class stays in its project, and a public class is available across projects. The nearest `moislang.properties` identifies the project. Without a configuration, both the directory and package must match for unmarked classes.
+
+An explicit import naming a known inaccessible type reports MOISL6009 even when unused. Package imports expose only visible declarations. Opening, editing or closing a provider refreshes diagnostics for open importers. An unknown import alone is not evidence of an access violation because the editor index may be incomplete.
 
 - Type `InMp` to find `IntMap` by abbreviation.
 - Prefix matches rank ahead of subsequence matches. Within each group, local variables and visible declarations rank ahead of new imports. Start typing to include functions outside the current scope.

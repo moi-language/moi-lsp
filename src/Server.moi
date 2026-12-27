@@ -217,8 +217,10 @@ class Server {
     private method analyzeFile(path: string, text: string): FileFacts {
         let facts = analyze(text)
         var folder = path
-        var level = 0
-        while level < 32 {
+        // A matching package name alone does not establish project ownership.
+        let parent = lspLastIndex(path, "/")
+        if parent > 0 { facts.sourceDirectory = lspSlice(path, 0, parent) }
+        while folder != "" {
             let slash = lspLastIndex(folder, "/")
             if slash <= 0 { break }
             folder = lspSlice(folder, 0, slash)
@@ -226,17 +228,84 @@ class Server {
                 facts.projectRoot = folder
                 break
             }
-            level = level + 1
         }
         return facts
     }
 
     private method updateBuffer(document: Document, text: string): unit {
+        let previous = document.facts.packageName
         let facts = analyzeFile(document.path, text)
         document.facts = facts
         loadSiblings(document)
-        CompilerAnalysis.apply(facts, document.uri, declarations(document))
+        checkBuffer(document)
         publish(document)
+        refreshImports(document.uri, previous, facts.packageName)
+    }
+
+    private method checkBuffer(document: Document): unit {
+        let facts = lspSnapshot(document)
+        CompilerAnalysis.apply(facts, document.uri, declarations(document))
+        var i = 0
+        while i < facts.imports.len() {
+            let path = facts.imports[i].path
+            if hiddenImport(document, path) {
+                let issue = Diagnostic()
+                issue.code = 6009
+                issue.start = facts.imports[i].start
+                issue.end = facts.imports[i].end
+                issue.message = "cannot resolve import " + path + ": declaration is not visible from this file"
+                facts.diagnostics.push(issue)
+            }
+            i = i + 1
+        }
+    }
+
+    // Match ProjectResolver.hiddenImport. Unknown files may be outside the
+    // editor index. Only reject a named type with known, inaccessible owners.
+    private method hiddenImport(origin: Document, path: string): bool {
+        let dot = lspLastIndex(path, ".")
+        if dot <= 0 { return false }
+        let pkg = lspSlice(path, 0, dot)
+        let name = lspSlice(path, dot + 1, lspSize(path))
+        let query = Query()
+        var hidden = false
+        var i = 0
+        while i < documents.len() {
+            let other = lspDocumentAt(documents, i)
+            i = i + 1
+            if other.uri == origin.uri || other.facts.packageName != pkg { continue }
+            let top = query.findTop(other.facts, name)
+            if top < 0 || other.facts.symbols[top].kind == 1 { continue }
+            if Library.visible(origin.facts, other.facts, lspSymbolAt(other.facts.symbols, top)) { return false }
+            hidden = true
+        }
+        return hidden
+    }
+
+    private method importsPackage(document: Document, pkg: string): bool {
+        if pkg == "" { return false }
+        var i = 0
+        while i < document.facts.imports.len() {
+            let path = document.facts.imports[i].path
+            if path == pkg || lspStarts(path, pkg + ".") { return true }
+            i = i + 1
+        }
+        return false
+    }
+
+    private method refreshImports(uri: string, previous: string, current: string): unit {
+        var i = 0
+        while i < documents.len() {
+            let consumer = lspDocumentAt(documents, i)
+            i = i + 1
+            if consumer.opened == false || consumer.uri == uri { continue }
+            if importsPackage(consumer, previous) || importsPackage(consumer, current) {
+                let before = Protocol.diagnostics(consumer.facts)
+                consumer.facts = analyzeFile(consumer.path, consumer.facts.source)
+                checkBuffer(consumer)
+                if before != Protocol.diagnostics(consumer.facts) { publish(consumer) }
+            }
+        }
     }
 
     private method openPath(path: string, uri: string, version: int): unit {
@@ -309,6 +378,8 @@ class Server {
 
     private method didClose(params: JsonValue): unit {
         let uri = lspFind(params.find("textDocument"), "uri").text
+        let closed = documentOf(params)
+        let previous = closed.facts.packageName
         var kept: Document[] = []
         var index = 0
         while index < documents.len() {
@@ -325,6 +396,13 @@ class Server {
         writer.endArray()
         writer.endObject()
         Frames.write(Protocol.notify("textDocument/publishDiagnostics", writer.text()))
+        // Closing an editor discards unsaved modifiers, not the saved source.
+        var current = ""
+        if lspStarts(uri, "file://") && lspEnds(closed.path, ".moi") && Runtime.fileExists(closed.path) {
+            openPath(closed.path, uri, 0)
+            current = documentOf(params).facts.packageName
+        }
+        refreshImports(uri, previous, current)
     }
 
     private method publish(document: Document): unit {
@@ -855,6 +933,8 @@ class Server {
                 index = index + 1
                 continue
             }
+            var previous = ""
+            if existing >= 0 { previous = documents[existing].facts.packageName }
             if kind == 3 {
                 var kept: Document[] = []
                 var doc = 0
@@ -872,6 +952,10 @@ class Server {
                     openPath(path, uri, 1)
                 }
             }
+            var current = ""
+            let loaded = find(uri)
+            if loaded >= 0 { current = documents[loaded].facts.packageName }
+            refreshImports(uri, previous, current)
             index = index + 1
         }
     }

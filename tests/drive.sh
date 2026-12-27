@@ -157,6 +157,11 @@ def change(version, text):
     })
     message = read_message()
     params = message.get("params", {})
+    # A provider change can also publish diagnostics for earlier buffers.
+    while message.get("method") == "textDocument/publishDiagnostics" and (
+            params.get("uri") != uri or params.get("version", -1) < version):
+        message = read_message()
+        params = message.get("params", {})
     check("diagnostics version %d" % version,
           message.get("method") == "textDocument/publishDiagnostics"
           and params.get("uri") == uri and params.get("version") == version)
@@ -1197,6 +1202,58 @@ func main(): int {
     errors = change(14, readonly)
     check("read-only List rejects add", len(errors) == 1 and errors[0]["code"] == 3001
           and errors[0]["range"] == span(readonly, "add"))
+    uri = other_uri
+    mixed = ("package demo\nimport mois . compiler . analysis . AnalysisApi\n"
+             "import builtin.runtime\nfunc main(): int { return 0 }\n")
+    errors = change(138, mixed)
+    check("compiler import preserves unrelated import diagnostics",
+          [e["code"] for e in errors] == [4033] and errors[0]["range"] == span(mixed, "builtin.runtime"))
+
+    # The same class visibility applies to every namespace, even for an
+    # unused import and when the provider is opened after its consumer.
+    for pkg in ("mois.compiler.tools", "sample.tools"):
+        provider = (Path(root) / "src" / pkg / "Worker.moi").as_uri()
+        uri = "file:///tmp/client/" + pkg + "/Consumer.moi"
+        path = pkg + ".Worker"
+        sample = f"package {pkg}\nimport {path}\nfunc main(): int {{ return 0 }}\n"
+        notify("textDocument/didOpen", {"textDocument": {"uri": uri, "version": 1, "text": sample}})
+        check("unknown owner has no namespace ban " + pkg, not read_message()["params"]["diagnostics"])
+        worker = f"package {pkg}\nclass Worker {{ public method run(): int {{ return 1 }} }}\n"
+        notify("textDocument/didOpen", {"textDocument": {"uri": provider, "version": 1, "text": worker}})
+        read_message()
+        def refreshed():
+            message = read_message()["params"]
+            check("refresh importer " + pkg, message["uri"] == uri)
+            return message["diagnostics"]
+        errors = refreshed()
+        check("hidden named import " + pkg, len(errors) == 1 and errors[0]["code"] == 6009
+              and errors[0]["range"] == span(sample, path))
+        check("no foreign definition " + pkg, at("definition", position(sample, "Worker")) is None)
+        for version, modifier in enumerate(("public ", "private ", "public ", ""), 2):
+            notify("textDocument/didChange", {"textDocument": {"uri": provider, "version": version},
+                "contentChanges": [{"text": worker.replace("class Worker", modifier + "class Worker")}]})
+            read_message()
+            errors = refreshed()
+            check("access " + modifier + pkg, [e["code"] for e in errors] ==
+                  ([] if modifier == "public " else [6009]))
+        local = (Path(root) / "src" / pkg / "Local.moi").as_uri()
+        notify("textDocument/didOpen", {"textDocument": {"uri": local, "version": 1,
+            "text": sample.replace("package " + pkg, "package local").replace("return 0", "return Worker().run()")}})
+        check("project-local class across packages " + pkg, not read_message()["params"]["diagnostics"])
+        notify("textDocument/didChange", {"textDocument": {"uri": provider, "version": 6},
+            "contentChanges": [{"text": worker.replace("class Worker", "private class Worker")}]})
+        read_message()
+        local_errors = read_message()["params"]
+        check("private class stays in its file " + pkg, local_errors["uri"] == local and
+              any(e["code"] == 6009 for e in local_errors["diagnostics"]))
+        package_use = sample.replace("import " + path, "import " + pkg).replace("return 0", "return Worker().run()")
+        errors = change(2, package_use)
+        check("package import hides private class " + pkg, bool(errors) and
+              all(e["code"] not in (4028, 6009) for e in errors) and
+              "Worker" not in complete_after(package_use, "return Wor"))
+        for closed in (local, uri, provider):
+            notify("textDocument/didClose", {"textDocument": {"uri": closed}})
+            read_message()
     uri = other_uri
 
 shutdown = request("shutdown", None)
