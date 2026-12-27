@@ -1,0 +1,106 @@
+package mois.lsp
+
+import mois.lsp.Access
+import mois.lsp.Completion
+import mois.lsp.Contracts
+import mois.lsp.EditorKinds
+import mois.lsp.Facts
+import mois.lsp.Json
+import mois.lsp.Protocol
+import mois.lsp.Query
+import mois.lsp.Strings
+
+class OverrideCompletion {
+    // Resolve before ordinary declaration-name suppression. Replace only
+    // the current line, leaving an existing public modifier intact.
+    public static method complete(writer: JsonWriter, facts: FileFacts, selection: Completion, offset: int, snippets: bool): bool {
+        let line = facts.lineStarts[facts.lineIndex(offset)]
+        var keyword = facts.tokenBefore(selection.start)
+        var prefix = selection.prefix
+        if prefix == "override" {
+            keyword = facts.tokenBefore(offset)
+            prefix = ""
+        } else if keyword >= 0 && facts.tokens[keyword].kind == lspTokenId(LspTokenKind.Method) {
+            keyword = keyword - 1
+        } else if lspStarts("method", prefix) { prefix = "" }
+        if keyword < 0 || facts.tokens[keyword].kind != lspTokenId(LspTokenKind.Override) || facts.tokens[keyword].start < line { return false }
+        let start = facts.tokens[keyword].start
+        let next = facts.tokenBefore(selection.end) + 1
+        if next < facts.tokens.len() && facts.tokens[next].kind == lspTokenId(LspTokenKind.OpenParen) { return false }
+        var modifier = "public override "
+        if keyword > 0 {
+            let previous = facts.tokens[keyword - 1].kind
+            if previous == lspTokenId(LspTokenKind.Public) { modifier = "override " }
+            if previous == lspTokenId(LspTokenKind.Private) || previous == lspTokenId(LspTokenKind.Static) || previous == lspTokenId(LspTokenKind.Protected) { return false }
+        }
+        var first = line
+        while first < start && (facts.bytes[first] == 32 || facts.bytes[first] == 9) { first = first + 1 }
+        let indent = lspPart(facts.bytes, line, first)
+        var step = "    "
+        if lspContains(indent, "\t") { step = "\t" }
+        var newline = "\n"
+        if line >= 2 && facts.bytes[line - 2] == 13 { newline = "\r\n" }
+        var body = "// TODO: implement"
+        if snippets { body = "$" + "{0:// TODO: implement}" }
+        let suffix = " {" + newline + indent + step + body + newline + indent + "}"
+        let query = Query()
+        var i = 0
+        var emitted: string[] = []
+        while i < facts.symbols.len() {
+            let owner = lspSymbolAt(facts.symbols, i)
+            i = i + 1
+            if owner.start >= start || start >= owner.rangeEnd || owner.contracts.len() == 0 { continue }
+            var j = 0
+            while j < owner.contracts.len() {
+                let ref = lspContractAt(owner.contracts, j)
+                j = j + 1
+                if ref.open < 0 || ref.open >= keyword || (ref.unresolved && ref.argument == "") { continue }
+                var depth = 0
+                var t = ref.open + 1
+                while t < keyword {
+                    if facts.tokens[t].kind == lspTokenId(LspTokenKind.OpenBrace) { depth = depth + 1 }
+                    if facts.tokens[t].kind == lspTokenId(LspTokenKind.CloseBrace) { depth = depth - 1 }
+                    t = t + 1
+                }
+                if depth != 0 { return false }
+                var k = 0
+                while k < ref.missing.len() {
+                    let m = ref.missing[k]
+                    k = k + 1
+                    let name = ref.names[m]
+                    if query.score(name, prefix) == 0 { continue }
+                    let signature = ref.signatures[m]
+                    var n = 0
+                    while n < emitted.len() && emitted[n] != signature { n = n + 1 }
+                    if n < emitted.len() { continue }
+                    emitted.push(signature)
+                    writer.beginObject()
+                    writer.keyString("label", name)
+                    writer.keyInt("kind", lspCompletionId(LspCompletionKind.Method))
+                    writer.keyString("detail", ref.instance + " · " + signature)
+                    writer.keyString("filterText", lspPart(facts.bytes, start, selection.start) + selection.prefix + " " + name)
+                    if snippets { writer.keyInt("insertTextFormat", 2) }
+                    writer.key("textEdit")
+                    writer.beginObject()
+                    writer.key("range")
+                    Protocol.writeRange(writer, facts, start, selection.end)
+                    writer.keyString("newText", modifier + signature + suffix)
+                    writer.endObject()
+                    if ref.argument != "" {
+                        writer.key("additionalTextEdits")
+                        writer.beginArray()
+                        writer.beginObject()
+                        writer.key("range")
+                        Protocol.writeRange(writer, facts, ref.end, ref.end)
+                        writer.keyString("newText", ref.argument)
+                        writer.endObject()
+                        writer.endArray()
+                    }
+                    writer.endObject()
+                }
+            }
+            return true
+        }
+        return false
+    }
+}

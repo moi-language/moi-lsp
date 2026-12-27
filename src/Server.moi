@@ -6,18 +6,21 @@ import mois.lsp.Access
 import mois.lsp.Binder
 import mois.lsp.CompilerAnalysis
 import mois.lsp.Completion
+import mois.lsp.Contracts
 import mois.lsp.DeepCompletion
 import mois.lsp.Facts
 import mois.lsp.Json
 import mois.lsp.Lexer
 import mois.lsp.Library
 import mois.lsp.Moidoc
+import mois.lsp.OverrideCompletion
 import mois.lsp.MonSource
 import mois.lsp.SourceHeader
 import mois.lsp.Protocol
 import mois.lsp.Query
 import mois.lsp.ReferenceLens
 import mois.lsp.Strings
+import mois.lsp.TestCases
 import mois.lsp.TextCodec
 import mois.lsp.Transport
 
@@ -105,7 +108,7 @@ class Server {
         if name == "textDocument/didClose" { didClose(message.find("params")); return }
         if name == "textDocument/hover" { hover(id, message.find("params")); return }
         if name == "textDocument/definition" { definition(id, message.find("params")); return }
-        if name == "textDocument/references" || name == "textDocument/implementation" { references(id, message.find("params")); return }
+        if name == "textDocument/references" || name == "textDocument/implementation" { references(id, message.find("params"), name == "textDocument/implementation"); return }
         if name == "textDocument/documentHighlight" { highlights(id, message.find("params")); return }
         if name == "textDocument/completion" { completion(id, message.find("params")); return }
         if name == "textDocument/documentSymbol" { documentSymbol(id, message.find("params")); return }
@@ -120,7 +123,7 @@ class Server {
         }
         if name == "codeLens/resolve" {
             let data = lspFind(message.find("params"), "data")
-            ReferenceLens.resolve(id, documentOf(data), data, false)
+            ReferenceLens.resolve(id, documentOf(data), documents, data, false)
             return
         }
         if name == "workspace/executeCommand" {
@@ -131,7 +134,7 @@ class Server {
             }
             let args = params.find("arguments")
             let data = args.at(0)
-            ReferenceLens.resolve(id, documentOf(data), data, true)
+            ReferenceLens.resolve(id, documentOf(data), documents, data, true)
             return
         }
         if name == "workspace/symbol" { workspaceSymbol(id, message.find("params")); return }
@@ -248,6 +251,8 @@ class Server {
     public method checkBuffer(document: Document): void {
         let facts = lspSnapshot(document)
         CompilerAnalysis.apply(facts, document.uri, declarations(document))
+        Contracts.collect(document, documents, modules)
+        if lspEnds(document.uri, ".test.moi") { TestCases.collect(facts) }
         var i = 0
         while i < facts.imports.len() {
             let path = facts.imports[i].path
@@ -297,12 +302,13 @@ class Server {
     }
 
     private method refreshImports(uri: string, previous: string, current: string): void {
+        let provider = find(uri)
         var i = 0
         while i < documents.len() {
             let consumer = lspDocumentAt(documents, i)
             i = i + 1
             if consumer.opened == false || consumer.uri == uri { continue }
-            if importsPackage(consumer, previous) || importsPackage(consumer, current) {
+            if importsPackage(consumer, previous) || importsPackage(consumer, current) || Contracts.dependsOn(consumer.facts, uri, documents, provider) {
                 let before = Protocol.diagnostics(consumer.facts)
                 consumer.facts = analyzeFile(consumer.path, consumer.facts.source)
                 checkBuffer(consumer)
@@ -372,11 +378,20 @@ class Server {
         let found = find(doc.find("uri").text)
         if found < 0 { return }
         let current = lspDocumentAt(documents, found)
-        if params.find("text").kind == lspJsonId(LspJsonKind.StringValue) {
-            updateBuffer(current, params.find("text").text)
-        } else {
-            publish(current)
+        if !current.opened { return }
+        // Reconcile the incremental snapshot on save, including clients that
+        // omit includeText. Never replace an unsaved buffer on file watches.
+        let saved = params.find("text")
+        if saved.kind == lspJsonId(LspJsonKind.StringValue) {
+            updateBuffer(current, saved.text)
+            return
         }
+        if lspStarts(current.uri, "file://") && Files.exists(current.path) {
+            updateBuffer(current, Files.readText(current.path))
+            return
+        }
+        checkBuffer(current)
+        publish(current)
     }
 
     private method didClose(params: JsonValue): void {
@@ -469,13 +484,35 @@ class Server {
         Frames.write(Protocol.respond(id, "null"))
     }
 
-    private method references(id: JsonValue, params: JsonValue): void {
+    private method references(id: JsonValue, params: JsonValue, implementation: bool): void {
         let query = Query()
         let document = documentOf(params)
         let writer = JsonWriter()
         writer.beginArray()
         if document.uri != "" {
             let pos = params.find("position")
+            if implementation {
+                let offset = lspOffset(document.facts, pos.find("line").number, pos.find("character").number)
+                let anchor = query.anchorAt(document.facts, offset)
+                var files: int[] = []
+                var members: int[] = []
+                var i = 0
+                while anchor.found && i < document.facts.symbols.len() {
+                    if document.facts.symbols[i].start == anchor.start && Contracts.implementations(document, i, documents, files, members) {
+                        var j = 0
+                        while j < files.len() {
+                            let other = lspDocumentAt(documents, files[j])
+                            let member = lspSymbolAt(other.facts.symbols, members[j])
+                            writer.rawValue(location(other, member.start, member.start + member.length))
+                            j = j + 1
+                        }
+                        writer.endArray()
+                        Frames.write(Protocol.respond(id, writer.text()))
+                        return
+                    }
+                    i = i + 1
+                }
+            }
             let hits = query.references(document.facts, pos.find("line").number, pos.find("character").number)
             var include = true
             let flag = lspFind(params.find("context"), "includeDeclaration")
@@ -535,19 +572,24 @@ class Server {
             let facts = lspSnapshot(document)
             let selection = Completion()
             selection.select(facts, offset)
-            if Moidoc.complete(facts, offset, writer) == false && query.insideTrivia(facts, offset) == false && selection.defining(facts) == false && Library.importItems(modules, writer, facts, offset) == false {
+            let context = params.find("context")
+            let space = context.find("triggerCharacter").text == " "
+            if Moidoc.complete(facts, offset, writer) { incomplete = true }
+            else if query.insideTrivia(facts, offset) || OverrideCompletion.complete(writer, facts, selection, offset, snippets) { incomplete = true }
+            else if selection.defining(facts) == false && Library.importItems(modules, writer, facts, offset) { incomplete = true }
+            else if space == false && selection.defining(facts) == false {
                 let items = query.collect(facts, line, character, selection, documents, modules)
                 let prefix = selection.prefix
                 let dot = facts.tokenBefore(selection.start)
                 if (dot < 0 || facts.tokens[dot].kind != lspTokenId(LspTokenKind.Dot)) && Completion.referenceAt(facts, dot) == false {
-                    incomplete = prefix == ""
-                    Library.suggest(modules, facts, prefix, items)
+                    let automatic = context.find("triggerKind").number >= 2
+                    Library.suggest(modules, facts, prefix, items, automatic)
                     addForeignItems(document, prefix, items)
                 }
                 let order = selection.order(items, query.typeContext(facts, offset, prefix))
+                incomplete = selection.truncated || order.len() > 0 || prefix == ""
                 let calls = snippets && query.canInsertCall(facts, selection.end)
                 var index = 0
-                incomplete = incomplete || selection.truncated
                 while index < order.len() {
                     writeItem(writer, document, items[order[index]], calls, selection, offset)
                     index = index + 1
@@ -555,6 +597,8 @@ class Server {
             }
         }
         writer.endArray()
+        // Active menus must re-query as the prefix changes. Local filtering
+        // cannot discover new deep completions or re-rank expected types.
         writer.keyBool("isIncomplete", incomplete)
         writer.endObject()
         Frames.write(Protocol.respond(id, writer.text()))
@@ -667,13 +711,12 @@ class Server {
                     i = i + 1
                     continue
                 }
-                if issue.code == 4012 {
-                    writeImplementation(writer, document, issue)
-                } else if issue.replacement != "" {
+                if issue.replacement != "" {
                     writeFix(writer, document, "Replace with '" + issue.replacement + "'", true, issue.start, issue.end, issue.replacement)
                 }
                 i = i + 1
             }
+            writeImplementations(writer, document, offset, limit)
             let query = Query()
             if query.insideTrivia(document.facts, offset) == false && offset >= query.importInsert(document.facts) {
                 writeImportActions(writer, document, name)
@@ -683,64 +726,52 @@ class Server {
         Frames.write(Protocol.respond(id, writer.text()))
     }
 
-    private method writeImplementation(writer: JsonWriter, document: Document, issue: Diagnostic): void {
+    private method writeImplementations(writer: JsonWriter, document: Document, offset: int, limit: int): void {
         let facts = lspSnapshot(document)
-        let ref = facts.tokenBefore(issue.start + 1)
-        if ref < 0 || facts.tokens[ref].kind != lspTokenId(LspTokenKind.Identifier) { return }
-        let name = lspTokenText(facts, facts.tokens[ref])
-        let query = Query()
-        var source = lspSnapshot(document)
-        var contract = query.findTop(source, name)
-        if contract < 0 {
-            let index = DeepCompletion.preferred(facts, name, documents, modules)
-            if index < 0 { return }
-            if index < documents.len() { source = lspSnapshot(documents[index]) }
-            else { source = lspSnapshot(modules[index - documents.len()]) }
-            contract = query.findTop(source, name)
-        }
-        if contract < 0 || (source.symbols[contract].kind != lspSymbolId(LspSymbolKind.Interface) && source.symbols[contract].kind != lspSymbolId(LspSymbolKind.Trait)) { return }
-
-        // The compiler reports both missing and incompatible methods as 4012.
-        // Only insert a unique signature when the class has no such member.
-        var member = -1
         var i = 0
-        while i < source.symbols.len() {
-            let candidate = lspSymbolAt(source.symbols, i)
-            if candidate.owner == contract && candidate.kind == lspSymbolId(LspSymbolKind.Method) && lspContains(issue.message, "'" + candidate.name + "'") {
-                if member >= 0 || candidate.isStatic || candidate.isPrivate { return }
-                member = i
+        while i < facts.symbols.len() {
+            let owner = lspSymbolAt(facts.symbols, i)
+            i = i + 1
+            if owner.contracts.len() == 0 || offset >= owner.rangeEnd || limit < owner.rangeStart { continue }
+            let close = facts.tokenBefore(owner.rangeEnd)
+            if close < 0 || facts.tokens[close].kind != lspTokenId(LspTokenKind.CloseBrace) { continue }
+            var j = 0
+            while j < owner.contracts.len() {
+                let ref = lspContractAt(owner.contracts, j)
+                j = j + 1
+                if ref.open < 0 || ref.open >= close { continue }
+                if offset >= ref.end || (limit < ref.start && offset > owner.start + owner.length) { continue }
+                if ref.unresolved && ref.argument == "" { continue }
+                var p = 0
+                while p < ref.privateMembers.len() {
+                    let member = lspSymbolAt(facts.symbols, ref.privateMembers[p])
+                    var token = facts.tokenBefore(member.start)
+                    while token > ref.open && facts.tokens[token].kind != lspTokenId(LspTokenKind.Private) && facts.tokens[token].kind != lspTokenId(LspTokenKind.CloseBrace) { token = token - 1 }
+                    if token > ref.open && facts.tokens[token].kind == lspTokenId(LspTokenKind.Private) {
+                        writeFix(writer, document, "Make '" + member.name + "' public", false, facts.tokens[token].start, lspTokenEnd(facts.tokens[token]), "public")
+                    }
+                    p = p + 1
+                }
+                let at = facts.tokens[close].start
+                var all = ""
+                var k = 0
+                while k < ref.missing.len() {
+                    let index = ref.missing[k]
+                    let edit = implementationText(facts, ref.open, at, ref.signatures[index])
+                    var title = "Implement '" + ref.names[index] + "' from '" + ref.instance + "'"
+                    if ref.argument != "" { title = "Use " + ref.instance + " and implement '" + ref.names[index] + "'" }
+                    writeContractFix(writer, document, title, ref.missing.len() == 1, at, at, edit, ref.end, ref.argument)
+                    all = all + edit
+                    k = k + 1
+                }
+                if ref.missing.len() > 1 {
+                    writeContractFix(writer, document, "Implement all missing methods from '" + ref.instance + "'", true, at, at, all, ref.end, ref.argument)
+                }
+                if ref.argument != "" {
+                    writeFix(writer, document, "Use " + ref.instance, ref.missing.len() == 0, ref.end, ref.end, ref.argument)
+                }
             }
-            i = i + 1
         }
-        if member < 0 { return }
-        let required = lspSymbolAt(source.symbols, member)
-        var owner = -1
-        i = 0
-        while i < facts.symbols.len() {
-            let symbol = lspSymbolAt(facts.symbols, i)
-            if symbol.kind == lspSymbolId(LspSymbolKind.Class) && symbol.start < issue.start && issue.start < symbol.rangeEnd { owner = i }
-            i = i + 1
-        }
-        if owner < 0 { return }
-        i = 0
-        while i < facts.symbols.len() {
-            if facts.symbols[i].owner == owner && facts.symbols[i].name == required.name { return }
-            i = i + 1
-        }
-        let close = facts.tokenBefore(facts.symbols[owner].rangeEnd)
-        if close <= ref || facts.tokens[close].kind != lspTokenId(LspTokenKind.CloseBrace) { return }
-        var open = ref + 1
-        while open < close && facts.tokens[open].kind != lspTokenId(LspTokenKind.OpenBrace) { open = open + 1 }
-        if open >= close { return }
-        var signature = required.detail
-        if facts.tokens[ref + 1].kind == lspTokenId(LspTokenKind.Less) {
-            let instance = lspPart(facts.bytes, issue.start, facts.tokens[open].start)
-            signature = query.memberDetail(source.symbols[contract].detail, instance, signature, "")
-        }
-        if lspEnds(signature, ")") { signature = signature + ": void" }
-        let at = facts.tokens[close].start
-        let edit = implementationText(facts, open, at, signature)
-        writeFix(writer, document, "Implement '" + required.name + "' from '" + name + "'", true, at, at, edit)
     }
 
     private method implementationText(facts: FileFacts, open: int, at: int, signature: string): string {
@@ -818,6 +849,10 @@ class Server {
     }
 
     private method writeFix(writer: JsonWriter, document: Document, title: string, preferred: bool, start: int, end: int, replacement: string): void {
+        writeContractFix(writer, document, title, preferred, start, end, replacement, 0, "")
+    }
+
+    private method writeContractFix(writer: JsonWriter, document: Document, title: string, preferred: bool, start: int, end: int, replacement: string, extra: int, argument: string): void {
         writer.beginObject()
         writer.keyString("title", title)
         writer.keyString("kind", "quickfix")
@@ -833,6 +868,13 @@ class Server {
         Protocol.writeRange(writer, document.facts, start, end)
         writer.keyString("newText", replacement)
         writer.endObject()
+        if argument != "" {
+            writer.beginObject()
+            writer.key("range")
+            Protocol.writeRange(writer, document.facts, extra, extra)
+            writer.keyString("newText", argument)
+            writer.endObject()
+        }
         writer.endArray()
         writer.endObject()
         writer.endObject()
@@ -981,6 +1023,8 @@ class Server {
             if symbol.owner == owner {
                 writer.beginObject()
                 writer.keyString("name", symbol.name)
+                if symbol.testName != "" { writer.keyString("detail", symbol.testName) }
+                else if symbol.implementation != "" { writer.keyString("detail", "Implements " + symbol.implementation) }
                 if symbol.isConstructor { writer.keyInt("kind", 9) }
                 else { writer.keyInt("kind", Protocol.lspSymbolKind(symbol.kind)) }
                 writer.key("range")
@@ -1139,7 +1183,6 @@ class Server {
                 part = part + 1
             }
             if part + 1 == parts.len() && parts[part] != "" {
-                if part > 0 && Files.exists(folder + parts[part] + ".mon") == false { continue }
                 loadSibling(folder, parts[part], pkg)
             }
         }
@@ -1194,7 +1237,13 @@ class Server {
         }
         openPath(path, uri, 0)
         let loaded = find(uri)
-        if loaded >= 0 { loadFileImports(lspDocumentAt(documents, loaded), dir) }
+        if loaded >= 0 {
+            let provider = lspDocumentAt(documents, loaded)
+            loadFileImports(provider, dir)
+            if Library.hasConstructorEffects(provider.facts) {
+                CompilerAnalysis.apply(provider.facts, provider.uri, declarations(provider))
+            }
+        }
     }
 
     private method loadMonLibraries(folder: string): void {
@@ -1274,6 +1323,26 @@ class Server {
         var included = ""
         var pending = ""
         var i = 0
+        if Library.hasConstructorEffects(facts) { pending = "/moilang.library.core.Result/" }
+        var siblings = ""
+        while i < documents.len() {
+            let other = lspDocumentAt(documents, i)
+            if other.uri != document.uri && other.facts.packageName != "" && Library.internal(other.facts.packageName) == false &&
+                (other.facts.packageName == facts.packageName || facts.imports.len() > 0) {
+                let header = lspTypeHeaders(facts, other.facts, documents, i)
+                siblings = siblings + header
+                if header != "" && Library.hasConstructorEffects(other.facts) {
+                    pending = pending + "/moilang.library.core.Result/"
+                    for dependency in other.facts.imports {
+                        if lspStarts(dependency.path, "moilang.library.") {
+                            pending = pending + "/" + dependency.path + "/"
+                        }
+                    }
+                }
+            }
+            i = i + 1
+        }
+        i = 0
         while i < modules.len() {
             let entry = lspDocumentAt(modules, i)
             if entry.path != entry.facts.packageName && Library.available(document.facts, entry) && Library.referenced(document.facts, entry) {
@@ -1300,16 +1369,7 @@ class Server {
                 i = i + 1
             }
         }
-        i = 0
-        while i < documents.len() {
-            let other = lspDocumentAt(documents, i)
-            if other.uri != document.uri && other.facts.packageName != "" && Library.internal(other.facts.packageName) == false &&
-                (other.facts.packageName == document.facts.packageName || document.facts.imports.len() > 0) {
-                text = text + lspTypeHeaders(document.facts, other.facts, documents, i)
-            }
-            i = i + 1
-        }
-        return text
+        return text + siblings
     }
 
     private method addForeignItems(origin: Document, prefix: string, items: CompletionItem[]): void {

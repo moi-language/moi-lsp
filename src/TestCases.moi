@@ -1,0 +1,72 @@
+package mois.lsp
+
+import mois.lsp.Access
+import mois.lsp.EditorKinds
+import mois.lsp.Facts
+import mois.lsp.Query
+import mois.lsp.Strings
+
+// Discover literal test registrations without evaluating user code.
+class TestCases {
+    private static method literal(facts: FileFacts, index: int): string {
+        let token = lspTokenAt(facts.tokens, index)
+        if token.kind != lspTokenId(LspTokenKind.StringLiteral) || token.length < 3 || facts.bytes[token.end() - 1] != 34 { return "" }
+        return lspPart(facts.bytes, token.start + 1, token.end() - 1)
+    }
+
+    public static method collect(facts: FileFacts): void {
+        let query = Query()
+        let main = query.findTop(facts, "main")
+        if main < 0 { return }
+        let entry = lspSymbolAt(facts.symbols, main)
+        var count = 0
+        var i = facts.tokenBefore(entry.start) + 1
+        while i + 6 < facts.tokens.len() && facts.tokens[i].start < entry.rangeEnd {
+            let at = i
+            i = i + 1
+            if facts.tokens[at + 1].kind != lspTokenId(LspTokenKind.Dot) || facts.tokens[at + 3].kind != lspTokenId(LspTokenKind.OpenParen) || facts.tokens[at + 5].kind != lspTokenId(LspTokenKind.Comma) { continue }
+            let call = lspTokenText(facts, facts.tokens[at + 2])
+            if call != "add" && call != "addWithFixture" { continue }
+            var name = TestCases.literal(facts, at + 4)
+            if name == "" { continue }
+            let receiver = lspTokenText(facts, facts.tokens[at])
+            var j = facts.locals.len() - 1
+            while j >= 0 {
+                let local = lspLocalAt(facts.locals, j)
+                if local.name == receiver && query.available(facts, local, facts.tokens[at].start) { break }
+                j = j - 1
+            }
+            if j < 0 { continue }
+            let binding = lspLocalAt(facts.locals, j)
+            if binding.typeName == "TestSuite" {
+                let close = facts.tokenBefore(binding.initializerEnd)
+                if close < 1 { continue }
+                let group = TestCases.literal(facts, close - 1)
+                if group == "" { continue }
+                name = group + "/" + name
+            } else if binding.typeName != "TestRunner" || call != "add" { continue }
+            var body = at + 6
+            if call == "addWithFixture" {
+                var depth = 0
+                while body < facts.tokens.len() {
+                    let kind = facts.tokens[body].kind
+                    if kind == lspTokenId(LspTokenKind.OpenParen) { depth = depth + 1 }
+                    if kind == lspTokenId(LspTokenKind.CloseParen) { depth = depth - 1 }
+                    if depth < 0 { break }
+                    if depth == 0 && kind == lspTokenId(LspTokenKind.Comma) { body = body + 1; break }
+                    body = body + 1
+                }
+            }
+            if body + 1 >= facts.tokens.len() || facts.tokens[body + 1].kind != lspTokenId(LspTokenKind.CloseParen) { continue }
+            let target = query.findTop(facts, lspTokenText(facts, facts.tokens[body]))
+            if target < 0 || target == main { continue }
+            let test = lspSymbolAt(facts.symbols, target)
+            if test.kind != lspSymbolId(LspSymbolKind.Function) { continue }
+            if test.testName != "" { test.testName = test.testName + ", " }
+            test.testName = test.testName + name
+            count = count + 1
+        }
+        if count == 1 { entry.testName = "1 test" }
+        if count > 1 { entry.testName = lspInt(count) + " tests" }
+    }
+}

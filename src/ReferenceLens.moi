@@ -2,6 +2,7 @@ package mois.lsp
 
 import mois.lsp.EditorKinds
 import mois.lsp.Access
+import mois.lsp.Contracts
 import mois.lsp.Json
 import mois.lsp.Protocol
 import mois.lsp.Server
@@ -17,7 +18,7 @@ class ReferenceLens {
         var i = 0
         while i < document.facts.symbols.len() {
             let symbol = lspSymbolAt(document.facts.symbols, i)
-            if symbol.kind == lspJsonId(LspJsonKind.Boolean) || symbol.kind == lspJsonId(LspJsonKind.Array) {
+            if symbol.kind == lspSymbolId(LspSymbolKind.Function) || symbol.kind == lspSymbolId(LspSymbolKind.Method) {
                 writer.beginObject()
                 writer.key("range")
                 Protocol.writeRange(writer, document.facts, symbol.start, symbol.start + symbol.length)
@@ -40,16 +41,44 @@ class ReferenceLens {
         writer.keyInt("version", document.version)
         writer.keyInt("index", index)
         writer.keyString("name", document.facts.symbols[index].name)
+        writer.keyString("signature", ReferenceLens.signature(document, index))
         writer.endObject()
     }
 
-    public static method resolve(id: JsonValue, document: Document, data: JsonValue, show: bool): void {
-        let index = data.find("index").number
+    private static method signature(document: Document, index: int): string {
+        let symbol = lspSymbolAt(document.facts.symbols, index)
+        if symbol.owner < 0 { return symbol.detail }
+        return document.facts.symbols[symbol.owner].detail + "." + symbol.detail
+    }
+
+    private static method currentIndex(document: Document, data: JsonValue): int {
+        let signature = data.find("signature").text
+        if signature == "" { return -1 }
+        var found = -1
+        var i = 0
+        while i < document.facts.symbols.len() {
+            if document.facts.symbols[i].name == data.find("name").text && ReferenceLens.signature(document, i) == signature {
+                if found >= 0 { return -1 }
+                found = i
+            }
+            i = i + 1
+        }
+        return found
+    }
+
+    public static method resolve(id: JsonValue, document: Document, documents: Document[], data: JsonValue, show: bool): void {
+        var index = data.find("index").number
         if data.find("index").kind != lspJsonId(LspJsonKind.Number) || data.find("version").kind != lspJsonId(LspJsonKind.Number) {
             Frames.write(Protocol.error(id, -32602, "Missing reference lens data"))
             return
         }
-        if document.opened == false || document.version != data.find("version").number || index < 0 || index >= document.facts.symbols.len() || data.find("name").text != document.facts.symbols[index].name {
+        // A rendered command may outlive its lens. Rebind clicks only,
+        // never return a stale range to codeLens/resolve.
+        if document.version != data.find("version").number {
+            index = -1
+            if show { index = ReferenceLens.currentIndex(document, data) }
+        }
+        if document.opened == false || index < 0 || index >= document.facts.symbols.len() || data.find("name").text != document.facts.symbols[index].name {
             Frames.write(Protocol.error(id, -32801, "Document changed. Refresh reference lenses."))
             return
         }
@@ -70,6 +99,27 @@ class ReferenceLens {
         }
         var title = lspInt(count) + " references in file"
         if count == 1 { title = "1 reference in file" }
+        var files: int[] = []
+        var members: int[] = []
+        if Contracts.implementations(document, index, documents, files, members) {
+            var summary = lspInt(files.len()) + " implementations"
+            if files.len() == 1 { summary = "1 implementation" }
+            var j = 0
+            while j < files.len() && j < 5 {
+                let other = lspDocumentAt(documents, files[j])
+                let owner = other.facts.symbols[members[j]].owner
+                if j == 0 { summary = summary + " in " } else { summary = summary + ", " }
+                summary = summary + other.facts.symbols[owner].name
+                j = j + 1
+            }
+            if files.len() > 5 { summary = summary + " …" }
+            title = summary + " · " + title
+        }
+        if symbol.implementation != "" { title = "Implements " + symbol.implementation + " · " + title }
+        if symbol.testName != "" {
+            if symbol.name == "main" { title = symbol.testName + " · " + title }
+            else { title = "Test " + symbol.testName + " · " + title }
+        }
         let writer = JsonWriter()
         writer.beginObject()
         if show {

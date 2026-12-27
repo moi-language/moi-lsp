@@ -67,7 +67,10 @@ class Protocol {
         writer.beginObject()
         writer.keyBool("openClose", true)
         writer.keyInt("change", 2)
-        writer.keyBool("save", true)
+        writer.key("save")
+        writer.beginObject()
+        writer.keyBool("includeText", true)
+        writer.endObject()
         writer.endObject()
         writer.keyBool("hoverProvider", true)
         writer.key("completionProvider")
@@ -77,6 +80,13 @@ class Protocol {
         writer.stringValue(".")
         writer.stringValue(":")
         writer.stringValue("@")
+        writer.stringValue(" ")
+        let letters = textBytes("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_")
+        var letter = 0
+        while letter < letters.len() {
+            writer.stringValue(lspByte(letters, letter))
+            letter = letter + 1
+        }
         writer.endArray()
         writer.keyBool("resolveProvider", false)
         writer.endObject()

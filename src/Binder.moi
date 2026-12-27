@@ -79,14 +79,27 @@ class Binder {
         let name = tokenAt(index)
         index = index + 1
         index = skipAngles(index)
+        var contracts: Contract[] = []
         if (typeKind == 5 || typeKind == 7) && kindAt(index) == 23 {
-            index = skipType(index + 1)
-            while kindAt(index) == lspTokenId(LspTokenKind.Comma) { index = skipType(index + 1) }
+            while index < facts.tokens.len() {
+                let first = index + 1
+                index = skipType(first)
+                if first < index && kindAt(first) == lspTokenId(LspTokenKind.Identifier) {
+                    let ref = Contract()
+                    ref.name = wordAt(first)
+                    ref.start = tokenAt(first).start
+                    ref.end = lspTokenEnd(tokenAt(index - 1))
+                    ref.instance = lspPart(facts.bytes, ref.start, ref.end)
+                    contracts.push(ref)
+                }
+                if kindAt(index) != lspTokenId(LspTokenKind.Comma) { break }
+            }
         }
         let header = skipUntilBrace(index)
         index = header
         let symbol = addSymbol(typeKind, lspTokenText(facts, name), name.start, name.length, keyword.start, currentOwner())
         symbol.isPrivate = modifier(at, 61)
+        symbol.contracts = contracts
         symbol.projectLocal = typeKind == 5 && modifier(at, 10) == false
         symbol.detail = detailUntil(keyword.start, index)
         symbol.doc = leadingDoc(keyword.start)
@@ -273,6 +286,7 @@ class Binder {
         }
         symbol.detail = detailUntil(keyword.start, index)
         if kindAt(index) == lspTokenId(LspTokenKind.OpenBrace) {
+            symbol.hasBody = true
             let end = matchingEnd(index)
             symbol.rangeEnd = end
             index = readBlock(index)

@@ -98,7 +98,12 @@ class Query {
         result.restIndex = symbol.restIndex
         if globalFunction { result.label = memberDetail("", "", symbol.detail, args) }
         else { result.label = memberDetail(entry.facts.symbols[owner].detail, instance, symbol.detail, args) }
-        if symbol.isConstructor { result.label = name + args + lspSlice(result.label, lspIndex(result.label, "("), lspSize(result.label)) }
+        if symbol.isConstructor {
+            result.label = name + args + lspSlice(result.label, lspIndex(result.label, "("), lspSize(result.label))
+            if symbol.constructorResult != "" {
+                result.label = result.label + ": " + memberDetail(entry.facts.symbols[owner].detail, instance, symbol.constructorResult, "")
+            }
+        }
         result.doc = symbol.doc
         result.found = true
         return result
@@ -122,6 +127,22 @@ class Query {
                 if use >= 0 {
                     let item = lspIdentUseAt(facts.uses, use)
                     found = true
+                    if item.receiver == "" {
+                        for call in facts.calls {
+                            if call.useIndex == use {
+                                let location = facts.lineIndex(call.open)
+                                let signatureInfo = signature(facts, location, facts.positionCharacter(call.open))
+                                if signatureInfo.found && lspStarts(signatureInfo.label, item.name + call.typeArgs + "(") && lspContains(signatureInfo.label, "): Result<") {
+                                    let hoverInfo = HoverInfo()
+                                    hoverInfo.found = true
+                                    hoverInfo.markdown = "```moislang\n" + signatureInfo.label + "\n```"
+                                    if signatureInfo.doc != "" { hoverInfo.markdown = hoverInfo.markdown + "\n\n" + Moidoc.render(signatureInfo.doc, "") }
+                                    return hoverInfo
+                                }
+                                break
+                            }
+                        }
+                    }
                     if item.targetKind == 1 {
                         markdown = symbolMarkdown(facts, facts.symbols[item.targetIndex], item.start)
                     } else if item.targetKind == 2 {
@@ -238,6 +259,9 @@ class Query {
                     if facts.symbols[symbol].isConstructor {
                         label = memberDetail(facts.symbols[owner].detail, call.typeArgs, label, "")
                         label = call.name + call.typeArgs + lspSlice(label, lspIndex(label, "("), lspSize(label))
+                        if facts.symbols[symbol].constructorResult != "" {
+                            label = label + ": " + memberDetail(facts.symbols[owner].detail, call.typeArgs, facts.symbols[symbol].constructorResult, "")
+                        }
                     } else if owner >= 0 {
                         label = memberDetail(facts.symbols[owner].detail, receiverType(facts, use.receiver, offset), label, call.typeArgs)
                     } else { label = memberDetail("", "", label, call.typeArgs) }

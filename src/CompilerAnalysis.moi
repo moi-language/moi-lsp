@@ -72,6 +72,18 @@ class CompilerAnalysis {
             i = i + 1
         }
         CompilerAnalysis.bind(facts, result.names, targets)
+        i = 0
+        while i < result.types.functionStarts.len() {
+            let ty = result.types.functionReturns[i]
+            if ty > 0 && result.types.functionStarts[i] < facts.bytes.len() {
+                let index = CompilerAnalysis.symbolIndex(facts, result.types.functionStarts[i])
+                if index >= 0 && facts.symbols[index].isConstructor {
+                    let ctor = lspSymbolAt(facts.symbols, index)
+                    ctor.constructorResult = bytesText(result.types.typeTextBytes(ty))
+                }
+            }
+            i = i + 1
+        }
         CompilerAnalysis.bindTypes(facts, result.types)
         var diagnostics: Diagnostic[] = []
         i = 0

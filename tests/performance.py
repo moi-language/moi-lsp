@@ -93,6 +93,19 @@ try:
         assert any(it["label"] == "store.current().name" for it in page["items"])
         return page
     measure("completion deep", deep_completion)
+    # Include the incremental edit and diagnostic publication ahead of each request.
+    word = "store"
+    def type_letter(i):
+        pos = dict(line=3, character=cursor["character"] - 2 + i)
+        end = cursor if i == 0 else pos
+        rpc("textDocument/didChange", dict(textDocument=dict(uri=uri, version=runs + 3 + i),
+            contentChanges=[dict(range=dict(start=pos, end=end), text=word[i])]), True)
+        page = rpc("textDocument/completion", dict(textDocument=dict(uri=uri),
+            position=dict(line=3, character=pos["character"] + 1),
+            context=dict(triggerKind=2, triggerCharacter=word[i])))
+        assert any(item["label"] == word for item in page["items"])
+        return page
+    measure("letter + completion", type_letter, len(word))
     rpc("shutdown", None)
     rpc("exit", {}, True)
     server.wait(timeout=5)
