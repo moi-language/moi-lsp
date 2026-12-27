@@ -171,7 +171,7 @@ class Receiver {
         while i < names.len() {
             let name = names[i]
             i = i + 1
-            if query.score(name, prefix) != 1 || query.hasItem(items, name) { continue }
+            if (prefix != "" && query.score(name, prefix) != 3) || query.hasItem(items, name) { continue }
             let info = Receiver.reflectionInfo(name)
             let item = CompletionItem()
             item.label = name

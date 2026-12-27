@@ -12,12 +12,27 @@ import mois.lsp.Transport
 // The list contains only declaration identities. Resolve uses the same bound
 // targets as document highlights, without matching names in unrelated scopes.
 class ReferenceLens {
-    public static method list(document: Document): string {
+    public static method list(document: Document, runLenses: bool): string {
         let writer = JsonWriter()
         writer.beginArray()
         var i = 0
         while i < document.facts.symbols.len() {
             let symbol = lspSymbolAt(document.facts.symbols, i)
+            if runLenses && symbol.owner < 0 && symbol.kind == lspSymbolId(LspSymbolKind.Function) && symbol.hasBody {
+                if symbol.name == "main" {
+                    if lspEnds(document.uri, ".test.moi") {
+                        ReferenceLens.play(writer, document, i, "Run all tests", "mois.runTest", "")
+                    } else {
+                        ReferenceLens.play(writer, document, i, "Run main", "mois.runMain", "")
+                    }
+                }
+                var test = 0
+                while test < symbol.testFilters.len() {
+                    let filter = symbol.testFilters[test]
+                    ReferenceLens.play(writer, document, i, "Run " + filter, "mois.runTest", filter)
+                    test = test + 1
+                }
+            }
             if symbol.kind == lspSymbolId(LspSymbolKind.Function) || symbol.kind == lspSymbolId(LspSymbolKind.Method) {
                 writer.beginObject()
                 writer.key("range")
@@ -30,6 +45,26 @@ class ReferenceLens {
         }
         writer.endArray()
         return writer.text()
+    }
+
+    // The client owns the process and console. Only offer these commands
+    // to clients that explicitly registered the launch handlers.
+    private static method play(writer: JsonWriter, document: Document, index: int, title: string, command: string, filter: string): void {
+        let symbol = lspSymbolAt(document.facts.symbols, index)
+        writer.beginObject()
+        writer.key("range")
+        Protocol.writeRange(writer, document.facts, symbol.start, symbol.start + symbol.length)
+        writer.key("command")
+        writer.beginObject()
+        writer.keyString("title", "▶ " + title)
+        writer.keyString("command", command)
+        writer.key("arguments")
+        writer.beginArray()
+        writer.stringValue(document.uri)
+        if filter != "" { writer.stringValue(filter) }
+        writer.endArray()
+        writer.endObject()
+        writer.endObject()
     }
 
     private static method identity(writer: JsonWriter, document: Document, index: int): void {

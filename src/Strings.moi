@@ -39,11 +39,22 @@ func lspSearch(text: string, value: string, last: bool): int {
 
 func lspIndex(text: string, value: string): int { return lspSearch(text, value, false) }
 func lspLastIndex(text: string, value: string): int { return lspSearch(text, value, true) }
-func lspStarts(text: string, value: string): bool { return lspIndex(text, value) == 0 }
-func lspEnds(text: string, value: string): bool {
-    let at = lspLastIndex(text, value)
-    return at >= 0 && at + lspSize(value) == lspSize(text)
+func lspBoundary(text: string, value: string, suffix: bool): bool {
+    let bytes = textBytes(text)
+    let needle = textBytes(value)
+    if needle.len() > bytes.len() { return false }
+    var start = 0
+    if suffix { start = bytes.len() - needle.len() }
+    var i = 0
+    while i < needle.len() {
+        if bytes[start + i] != needle[i] { return false }
+        i = i + 1
+    }
+    return true
 }
+
+func lspStarts(text: string, value: string): bool { return lspBoundary(text, value, false) }
+func lspEnds(text: string, value: string): bool { return lspBoundary(text, value, true) }
 func lspContains(text: string, value: string): bool { return lspIndex(text, value) >= 0 }
 
 func lspLower(text: string): string {

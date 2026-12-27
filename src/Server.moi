@@ -39,6 +39,17 @@ class Document {
 }
 
 class Server {
+    // One response per operation, invalidated on every workspace mutation.
+    // Store only the result so each request retains its own JSON-RPC id.
+    private var hoverKey: string = ""
+    private var hoverBytes: int = 0
+    private var hoverResult: string = ""
+    private var completionKey: string = ""
+    private var completionBytes: int = 0
+    private var completionResult: string = ""
+    private var outlineUri: string = ""
+    private var outlineBytes: int = 0
+    private var outlineResult: string = ""
     public var modules: Document[] = []
     public var documents: Document[] = []
     public var exitCode: int = 1
@@ -48,6 +59,23 @@ class Server {
     public var watch: bool = false
     public var labelDetails: bool = false
     public var snippets: bool = false
+    private var runLenses: bool = false
+
+    private var pendingIndex: int = -1
+    private var pendingText: string = ""
+    private var headerRoots: string = ""
+    private var headerDependencies: string = ""
+    private var libraryHeaders: string = ""
+    private var libraryCore: string = ""
+
+    private method flushChanges(): void {
+        if pendingIndex < 0 { return }
+        let current = lspDocumentAt(documents, pendingIndex)
+        pendingIndex = -1
+        if current.facts.updateTrivia(pendingText) { publish(current) }
+        else { updateBuffer(current, pendingText) }
+        pendingText = ""
+    }
 
     public method serve(): void {
         let inbox = Inbox()
@@ -58,6 +86,14 @@ class Server {
                 if didShutdown { exitCode = 0 } else { exitCode = 1 }
             } else {
                 dispatch(body)
+                // Only adjacent edits to the same URI may share analysis.
+                // Flush before a request, a different file or a blocking read.
+                while running && pendingIndex >= 0 {
+                    let next = inbox.bufferedMessage()
+                    if next == "" { break }
+                    dispatch(next)
+                }
+                flushChanges()
             }
         }
     }
@@ -74,6 +110,16 @@ class Server {
             return
         }
         let name = rpcMethod.text
+        if pendingIndex >= 0 && name != "textDocument/didChange" { flushChanges() }
+        if name == "initialize" || name == "textDocument/didOpen" || name == "textDocument/didClose" ||
+           name == "textDocument/didSave" || name == "textDocument/didChange" || name == "workspace/didChangeWatchedFiles" {
+            hoverKey = ""
+            completionKey = ""
+            outlineUri = ""
+            hoverResult = ""
+            completionResult = ""
+            outlineResult = ""
+        }
         if name == "initialize" {
             rememberRoot(message.find("params"))
             rememberCapabilities(message.find("params"))
@@ -119,7 +165,7 @@ class Server {
         if name == "textDocument/semanticTokens/full" { tokens(id, message.find("params")); return }
         if name == "textDocument/codeAction" { codeAction(id, message.find("params")); return }
         if name == "textDocument/codeLens" {
-            Frames.write(Protocol.respond(id, ReferenceLens.list(documentOf(message.find("params")))))
+            Frames.write(Protocol.respond(id, ReferenceLens.list(documentOf(message.find("params")), runLenses)))
             return
         }
         if name == "codeLens/resolve" {
@@ -167,6 +213,8 @@ class Server {
     }
 
     private method rememberCapabilities(params: JsonValue): void {
+        let run = lspFind(params.find("initializationOptions"), "moilRunLenses")
+        runLenses = run.kind == lspJsonId(LspJsonKind.Boolean) && run.boolValue
         let caps = params.find("capabilities")
         let completion = lspFind(caps.find("textDocument"), "completion")
         let support = lspFind(completion.find("completionItem"), "snippetSupport")
@@ -334,6 +382,7 @@ class Server {
     private method didChange(params: JsonValue): void {
         let doc = params.find("textDocument")
         let found = find(doc.find("uri").text)
+        if pendingIndex != found { flushChanges() }
         if found < 0 { return }
         let current = lspDocumentAt(documents, found)
         let changes = params.find("contentChanges")
@@ -342,6 +391,7 @@ class Server {
         if changes.kind != lspJsonId(LspJsonKind.Array) || changes.children.len() == 0 { return }
         // Each range refers to the preceding edit. Publish only the final version.
         var snapshot = lspSnapshot(current)
+        if pendingIndex >= 0 { snapshot = editSnapshot(pendingText) }
         var text = snapshot.source
         var i = 0
         while i < changes.children.len() {
@@ -360,18 +410,22 @@ class Server {
                 text = lspPart(snapshot.bytes, 0, a) + inserted.text + lspPart(snapshot.bytes, b, snapshot.bytes.len())
             }
             i = i + 1
-            if i < changes.children.len() {
-                snapshot = FileFacts()
-                snapshot.reset(text)
-                var j = 0
-                while j < snapshot.bytes.len() {
-                    if snapshot.bytes[j] == 10 { snapshot.lineStarts.push(j + 1) }
-                    j = j + 1
-                }
-            }
+            if i < changes.children.len() { snapshot = editSnapshot(text) }
         }
         current.version = version
-        updateBuffer(current, text)
+        pendingIndex = found
+        pendingText = text
+    }
+
+    private method editSnapshot(text: string): FileFacts {
+        let snapshot = FileFacts()
+        snapshot.reset(text)
+        var j = 0
+        while j < snapshot.bytes.len() {
+            if snapshot.bytes[j] == 10 { snapshot.lineStarts.push(j + 1) }
+            j = j + 1
+        }
+        return snapshot
     }
 
     private method didSave(params: JsonValue): void {
@@ -443,6 +497,8 @@ class Server {
             return
         }
         let pos = params.find("position")
+        let key = document.uri + ":" + lspInt(pos.find("line").number) + ":" + lspInt(pos.find("character").number)
+        if key == hoverKey { Frames.result(Protocol.resultPrefix(id), hoverResult, hoverBytes); return }
         query.documents = documents
         query.modules = modules
         let info = query.hover(document.facts, pos.find("line").number, pos.find("character").number)
@@ -458,7 +514,10 @@ class Server {
         writer.keyString("value", info.markdown)
         writer.endObject()
         writer.endObject()
-        Frames.write(Protocol.respond(id, writer.text()))
+        hoverBytes = writer.out.len()
+        hoverResult = writer.text()
+        hoverKey = key
+        Frames.result(Protocol.resultPrefix(id), hoverResult, hoverBytes)
     }
 
     private method definition(id: JsonValue, params: JsonValue): void {
@@ -563,18 +622,22 @@ class Server {
         let writer = JsonWriter()
         writer.beginObject()
         var incomplete = false
+        var key = ""
         writer.key("items")
         writer.beginArray()
         if document.uri != "" {
             let pos = params.find("position")
             let line = pos.find("line").number
             let character = pos.find("character").number
+            let context = params.find("context")
+            let space = context.find("triggerCharacter").text == " "
+            key = document.uri + ":" + lspInt(line) + ":" + lspInt(character) + ":" + lspInt(context.find("triggerKind").number)
+            if space { key = key + " " }
+            if key == completionKey { Frames.result(Protocol.resultPrefix(id), completionResult, completionBytes); return }
             let offset = lspOffset(document.facts, line, character)
             let facts = lspSnapshot(document)
             let selection = Completion()
             selection.select(facts, offset)
-            let context = params.find("context")
-            let space = context.find("triggerCharacter").text == " "
             if Moidoc.complete(facts, offset, writer) { incomplete = true }
             else if query.insideTrivia(facts, offset) || OverrideCompletion.complete(writer, facts, selection, offset, snippets) { incomplete = true }
             else if selection.defining(facts) == false && Library.importItems(modules, writer, facts, offset) { incomplete = true }
@@ -602,16 +665,23 @@ class Server {
         // cannot discover new deep completions or re-rank expected types.
         writer.keyBool("isIncomplete", incomplete)
         writer.endObject()
-        Frames.write(Protocol.respond(id, writer.text()))
+        completionBytes = writer.out.len()
+        completionResult = writer.text()
+        completionKey = key
+        Frames.result(Protocol.resultPrefix(id), completionResult, completionBytes)
     }
 
     private method documentSymbol(id: JsonValue, params: JsonValue): void {
         let document = documentOf(params)
+        if document.uri != "" && outlineUri == document.uri { Frames.result(Protocol.resultPrefix(id), outlineResult, outlineBytes); return }
         let writer = JsonWriter()
         writer.beginArray()
         if document.uri != "" { writeSymbolChildren(writer, document.facts, -1) }
         writer.endArray()
-        Frames.write(Protocol.respond(id, writer.text()))
+        outlineUri = document.uri
+        outlineBytes = writer.out.len()
+        outlineResult = writer.text()
+        Frames.result(Protocol.resultPrefix(id), outlineResult, outlineBytes)
     }
 
     private method workspaceSymbol(id: JsonValue, params: JsonValue): void {
@@ -944,7 +1014,7 @@ class Server {
         let query = Query()
         let document = documentOf(params)
         if document.facts.semanticResponse != "" {
-            Frames.write(Protocol.respond(id, document.facts.semanticResponse))
+            Frames.result(Protocol.resultPrefix(id), document.facts.semanticResponse, document.facts.semanticBytes)
             return
         }
         let writer = JsonWriter()
@@ -961,8 +1031,9 @@ class Server {
         }
         writer.endArray()
         writer.endObject()
+        document.facts.semanticBytes = writer.out.len()
         document.facts.semanticResponse = writer.text()
-        Frames.write(Protocol.respond(id, document.facts.semanticResponse))
+        Frames.result(Protocol.resultPrefix(id), document.facts.semanticResponse, document.facts.semanticBytes)
     }
 
     private method watched(params: JsonValue): void {
@@ -1436,6 +1507,14 @@ class Server {
             }
             i = i + 1
         }
+        // Only the embedded library is immutable. Always regenerate sibling
+        // signatures from live buffers, even when dependency roots match.
+        let roots = included
+        let dependencies = pending
+        if pending != "" && headerRoots == roots && headerDependencies == dependencies {
+            facts.coreHeaders = libraryCore
+            return libraryHeaders + siblings
+        }
         while pending != "" {
             let paths = pending
             pending = ""
@@ -1452,20 +1531,29 @@ class Server {
                 i = i + 1
             }
         }
+        if dependencies != "" {
+            headerRoots = roots
+            headerDependencies = dependencies
+            libraryHeaders = text
+            libraryCore = facts.coreHeaders
+        }
         return text + siblings
     }
 
     private method addForeignItems(origin: Document, prefix: string, items: CompletionItem[]): void {
         let query = Query()
+        let needle = textBytes(lspLower(prefix))
         var docIndex = 0
         while docIndex < documents.len() && items.len() < 200 {
             let document = lspDocumentAt(documents, docIndex)
             if Library.internal(document.facts.packageName) { docIndex = docIndex + 1; continue }
             if document.uri != origin.uri {
                 var index = 0
-                while index < document.facts.symbols.len() && items.len() < 200 {
-                    let symbol = lspSymbolAt(document.facts.symbols, index)
-                    if symbol.owner < 0 && Library.visible(origin.facts, document.facts, symbol) && query.score(symbol.name, prefix) > 0 && query.hasItem(items, symbol.name) == false {
+                document.facts.indexTop()
+                while index < document.facts.topSymbols.len() && items.len() < 200 {
+                    let symbol = lspSymbolAt(document.facts.symbols, document.facts.topSymbols[index])
+                    let group = Query.matchName(symbol.name, needle)
+                    if group > 0 && Library.visible(origin.facts, document.facts, symbol) && query.hasItem(items, symbol.name) == false {
                         let importPath = sourceImportPath(document)
                         var needsImport = imported(origin, document.facts.packageName) == false && imported(origin, importPath) == false
                         if symbol.kind != lspSymbolId(LspSymbolKind.Function) {
@@ -1473,7 +1561,7 @@ class Server {
                             if preferred != -1 && preferred != docIndex { index = index + 1; continue }
                             needsImport = preferred == -1
                         }
-                        let item = query.itemFor(symbol, query.score(symbol.name, prefix))
+                        let item = query.itemFor(symbol, group)
                         item.detail = importPath
                         if needsImport && document.facts.packageName != "" && document.facts.packageName != origin.facts.packageName {
                             item.importPath = importPath

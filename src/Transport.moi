@@ -10,8 +10,23 @@ class Inbox {
     public var chunk: int[] = []
     public var cursor: int = 0
 
+    private var bufferedOnly: bool = false
+
+    // Never wait for another frame. A partial header or body remains intact
+    // for the next blocking read, including bytes split across UTF-8 sequences.
+    public method bufferedMessage(): string {
+        if cursor >= chunk.len() { return "" }
+        let saved = cursor
+        bufferedOnly = true
+        let body = readMessage()
+        bufferedOnly = false
+        if body == "" { cursor = saved }
+        return body
+    }
+
     private method nextByte(): int {
         if cursor >= chunk.len() {
+            if bufferedOnly { return -1 }
             chunk = Files.readBytes("/dev/stdin")
             cursor = 0
             if chunk.len() == 0 { return -1 }
@@ -64,6 +79,17 @@ class Inbox {
 }
 
 class Frames {
+    // JsonWriter already counted the UTF-8 payload. Write it directly,
+    // without concatenating and decoding the entire frame to count bytes.
+    public static method result(prefix: string, payload: string, size: int): void {
+        Console.print("Content-Length: ")
+        Console.print(lspSize(prefix) + size + 1)
+        Console.print("\r\n\r\n")
+        Console.print(prefix)
+        Console.print(payload)
+        Console.print("}")
+    }
+
     public static method write(body: string): void {
         Console.print("Content-Length: ")
         Console.print(lspSize(body))

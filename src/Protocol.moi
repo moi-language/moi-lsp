@@ -29,7 +29,11 @@ class Protocol {
     }
 
     public static method respond(id: JsonValue, result: string): string {
-        return "{\"jsonrpc\":\"2.0\",\"id\":" + Protocol.idText(id) + ",\"result\":" + result + "}"
+        return Protocol.resultPrefix(id) + result + "}"
+    }
+
+    public static method resultPrefix(id: JsonValue): string {
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + Protocol.idText(id) + ",\"result\":"
     }
 
     public static method error(id: JsonValue, code: int, message: string): string {
@@ -134,7 +138,7 @@ class Protocol {
         writer.keyString("positionEncoding", "utf-16")
         writer.key("serverInfo")
         writer.beginObject()
-        writer.keyString("name", "mois-lsp")
+        writer.keyString("name", "Moi")
         writer.keyString("version", Protocol.version())
         writer.endObject()
         writer.endObject()

@@ -99,7 +99,7 @@ class DeepCompletion {
         var name = Completion.normalizeType(instance)
         let angle = lspIndex(name, "<")
         if angle >= 0 { name = lspTrim(lspSlice(name, 0, angle)) }
-        if name == "" { return -1 }
+        if name == "" || Query.primitiveType(name) { return -1 }
         var i = 0
         while i < names.len() {
             if names[i] == name {

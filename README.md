@@ -104,7 +104,7 @@ The Darwin preview reserves `mois.compiler` for self-builds and cannot enumerate
 
 Both `make test` and `make test-compiler` use Python 3 as a test client, starting the server with an empty PATH. The compiler test checks navigation against the schema 4 fixture. Run `make test-install` to package the binary and exercise the installer with local release assets, checksum failure handling, a real LSP session and removal under an isolated prefix.
 
-Run `make benchmark` to time stdio requests against `src/Main.moi`. Each row reports the first round trip, the median of seven requests (one for opening), and a digest of the decoded results. Compare binaries using the same source tree and workspace path. The edit benchmark changes a trailing comment on each iteration and waits for diagnostics for that version.
+Run `make benchmark` to time stdio requests against `src/Main.moi`. Compare binaries in the same checkout and verify the result digests. The harness reports the first request and the median of seven rounds, with one round for opening and five for typing a word. The interactive total includes all measured rounds except initialization. The trailing comment case waits for diagnostics on each edit. The typing burst sends seven consecutive changes and waits for the last version. See [measurements and limitations](tests/performance.md).
 
 ## Release the server
 
@@ -363,6 +363,7 @@ with the inferred element type.
 - Functions and methods have reference lenses. The client resolves each count on demand. Activating a lens shows up to 20 reference line numbers in the current file. After an edit, the server rejects stale ranges. A click on an older lens can still resolve a unique declaration with the same owner and signature.
 - An implementation lens names the interface and method. An interface method shows its matching implementations in analyzed buffers. Use **Go to Implementation** on that declaration to navigate to them.
 - In `*.test.moi`, lenses and outline details show literal case names registered from `main` through `TestRunner.add`, `TestSuite.add` and `TestSuite.addWithFixture` with named functions. The lens on `main` counts those registrations. Discovery is static and does not run tests.
+- Clients that register `mois.runMain` and `mois.runTest` can send `initializationOptions.moilRunLenses = true`. A play lens runs the active file, the test suite, or an individual named test. In files without a main function, the standalone test runner in [Moil #211](https://github.com/moislang/moil/issues/211) accepts top-level `test_name()` functions returning void. Older compiler versions require explicit registration.
 - To show lenses above declarations in Zed, set `"code_lens": "on"` in user settings.
 
 ## What the editor gets

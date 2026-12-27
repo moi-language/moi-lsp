@@ -153,16 +153,22 @@ class Binder {
         index = at
         let name = tokenAt(index)
         let next = kindAt(index + 1)
-        if typeKind == lspSymbolId(LspSymbolKind.Enum) && (next == 17 || next == 25 || next == 20 || next == 27) {
-            let symbol = addSymbol(9, lspTokenText(facts, name), name.start, name.length, name.start, currentOwner())
+        // A bare variant may end at a newline before another variant,
+        // a comment or a method. No trailing comma is required.
+        if typeKind == lspSymbolId(LspSymbolKind.Enum) &&
+           (next == lspTokenId(LspTokenKind.OpenParen) || next == lspTokenId(LspTokenKind.Comma) ||
+            next == lspTokenId(LspTokenKind.CloseBrace) || next == lspTokenId(LspTokenKind.Assign) ||
+            next == lspTokenId(LspTokenKind.Semicolon) || next == lspTokenId(LspTokenKind.LineComment) ||
+            next == lspTokenId(LspTokenKind.BlockComment) || next == 0 || tokenAt(index + 1).line > name.line) {
+            let symbol = addSymbol(lspSymbolId(LspSymbolKind.Variant), lspTokenText(facts, name), name.start, name.length, name.start, currentOwner())
             symbol.detail = lspTokenText(facts, name)
             symbol.doc = leadingDoc(name.start)
             index = index + 1
-            if next == 17 {
+            if next == lspTokenId(LspTokenKind.OpenParen) {
                 index = skipBalanced(index)
                 symbol.detail = detailUntil(name.start, index)
             }
-            symbol.rangeEnd = tokenAt(index).start
+            symbol.rangeEnd = tokenAt(index - 1).end()
             if kindAt(index) == lspTokenId(LspTokenKind.Comma) { index = index + 1 }
             return index
         }
@@ -450,7 +456,10 @@ class Binder {
         let token = tokenAt(index)
         let name = lspTokenText(facts, token)
         let next = kindAt(index + 1)
-        if next == 62 {
+        // A qualified pattern before -> references a member. Only an
+        // unqualified name can introduce a single-parameter lambda.
+        let selector = kindAt(index - 1) == lspTokenId(LspTokenKind.Dot)
+        if next == 62 && !selector {
             lspAddLocal(11, name, token, currentScope(), "")
             return index + 1
         }
@@ -461,7 +470,7 @@ class Binder {
         use.length = token.length
         use.scope = currentScope()
         use.owner = currentOwner()
-        if index > 0 && kindAt(index - 1) == lspTokenId(LspTokenKind.Dot) {
+        if selector {
             use.useKind = 4
             if paren >= 0 { recordCall(name, paren) }
             if index > 1 && kindAt(index - 2) == lspTokenId(LspTokenKind.Identifier) {

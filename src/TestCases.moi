@@ -17,7 +17,20 @@ class TestCases {
     public static method collect(facts: FileFacts): void {
         let query = Query()
         let main = query.findTop(facts, "main")
-        if main < 0 { return }
+        if main < 0 {
+            // The standalone runner selects exact function names. An
+            // explicit main always owns its own registration and filtering.
+            for test in facts.symbols {
+                if test.owner < 0 && test.kind == lspSymbolId(LspSymbolKind.Function) &&
+                   test.hasBody && test.arity == 0 && !test.schedulesTask &&
+                   (test.typeName == "" || test.typeName == "void") &&
+                   test.name != "test_" && lspStarts(test.name, "test_") && !lspContains(test.detail, "<") {
+                    test.testName = test.name
+                    test.testFilters.push(test.name)
+                }
+            }
+            return
+        }
         let entry = lspSymbolAt(facts.symbols, main)
         var count = 0
         var i = facts.tokenBefore(entry.start) + 1
@@ -64,6 +77,7 @@ class TestCases {
             if test.kind != lspSymbolId(LspSymbolKind.Function) { continue }
             if test.testName != "" { test.testName = test.testName + ", " }
             test.testName = test.testName + name
+            test.testFilters.push(name)
             count = count + 1
         }
         if count == 1 { entry.testName = "1 test" }

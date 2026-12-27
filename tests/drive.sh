@@ -48,10 +48,13 @@ def drain_stderr():
 
 threading.Thread(target=drain_stderr, daemon=True).start()
 
-def send(message):
+def frame_bytes(message):
     body = json.dumps(message, indent=2 if message.get("method") == "initialize" else None,
                       ensure_ascii=message.get("method") != "textDocument/didOpen").encode()
-    frame = memoryview(("Content-Length: %d\r\n\r\n" % len(body)).encode() + body)
+    return ("Content-Length: %d\r\n\r\n" % len(body)).encode() + body
+
+def send(message):
+    frame = memoryview(frame_bytes(message))
     while frame:
         frame = frame[proc.stdin.write(frame):]
     proc.stdin.flush()
@@ -116,13 +119,14 @@ opened = {
 }
 init = request("initialize", {
     # Force the initialization frame across multiple native reads.
-    "initializationOptions": {"padding": "x" * 17000},
+    "initializationOptions": {"padding": "x" * 17000, "moilRunLenses": True},
     "processId": None,
     "rootUri": "file://" + root,
     "capabilities": {"textDocument": {"completion": {"completionItem": {"snippetSupport": True, "labelDetailsSupport": True}}}},
 })
 with open(os.path.join(root, "VERSION")) as version_file:
     check("server version", init["result"]["serverInfo"]["version"] == version_file.read().strip())
+check("server identifies as Moi", init["result"]["serverInfo"]["name"] == "Moi")
 caps = init.get("result", {}).get("capabilities", {})
 check("initialize", caps.get("hoverProvider") is True and caps.get("definitionProvider") is True)
 check("request full text on save", caps["textDocumentSync"]["save"] == {"includeText": True})
@@ -1471,7 +1475,7 @@ if actions:
 
 def lens_titles():
     rows = request("textDocument/codeLens", {"textDocument": {"uri": uri}})["result"]
-    return [request("codeLens/resolve", row)["result"]["command"]["title"] for row in rows]
+    return [request("codeLens/resolve", row)["result"]["command"]["title"] for row in rows if "data" in row]
 
 check("specialized implementation lens", any("Implements Comparable<User>.compareTo" in t for t in lens_titles()))
 group = ("package dx\ninterface Sink<T> { method put(value: T); method flush(); method close(); }\n"
@@ -1509,6 +1513,14 @@ func main(): int {
 }
 """
 change(6, cases)
+def play_commands():
+    rows = request("textDocument/codeLens", {"textDocument": {"uri": uri}})["result"]
+    return [row["command"] for row in rows if "command" in row]
+
+plays = play_commands()
+check("independent test commands and suite", [cmd["arguments"] for cmd in plays] ==
+      [[uri, "math/add two"], [uri, "smoke"], [uri]] and
+      all(cmd["command"] == "mois.runTest" for cmd in plays))
 titles = lens_titles()
 check("test suite and direct registration", any("math/add two, smoke" in t for t in titles)
       and any("2 tests" in t for t in titles))
@@ -1674,6 +1686,15 @@ with tempfile.TemporaryDirectory(dir=os.path.join(root, "build")) as workspace:
     check("incomplete selector before full save", any(e["code"] == 2001 for e in change(4, partial)))
     notify("textDocument/didSave", {"textDocument": {"uri": uri}, "text": valid})
     check("saved text takes precedence over disk", saved_diagnostics() == [])
+    for version, (expr, expected) in enumerate([
+            ("now.minus(birthDate)!.", "typeOf"),
+            ("now.minus(birthDate)!!.ty", "typeOf"),
+            ("now.minusYears(1)!.", "compareTo"),
+            ("now.minusYears(1)!!.comp", "compareTo")], 5):
+        sample = valid.replace("let age = now.minus(birthDate)!", "let age = " + expr)
+        change(version, sample)
+        items = at("completion", span(sample, expr)["end"])["items"]
+        check("completion after " + expr, expected in [item["label"] for item in items])
     notify("textDocument/didClose", {"textDocument": {"uri": uri}})
 
 with tempfile.TemporaryDirectory(dir=os.path.join(root, "build")) as workspace:
@@ -1723,15 +1744,21 @@ func sample(): void {
 }
 """
 notify("textDocument/didOpen", {"textDocument": {"uri": uri, "version": 1, "text": sample}})
-legend = caps["semanticTokensProvider"]["legend"]["tokenTypes"]
-tokens = request("textDocument/semanticTokens/full", {"textDocument": {"uri": uri}})["result"]["data"]
-line = col = 0
-highlights = []
-for i in range(0, len(tokens), 5):
-    delta, char, length, kind, _ = tokens[i:i + 5]
-    line += delta
-    col = char if delta else col + char
-    highlights.append((line, sample.splitlines()[line][col:col + length], legend[kind]))
+def semantic_highlights(uri, text):
+    legend = caps["semanticTokensProvider"]["legend"]["tokenTypes"]
+    tokens = request("textDocument/semanticTokens/full", {"textDocument": {"uri": uri}})["result"]["data"]
+    lines = [s.encode("utf-16-le") for s in text.splitlines()]
+    line = col = 0
+    highlights = []
+    for i in range(0, len(tokens), 5):
+        delta, char, length, kind, _ = tokens[i:i + 5]
+        line += delta
+        col = char if delta else col + char
+        piece = lines[line][2 * col:2 * (col + length)].decode("utf-16-le")
+        highlights.append((line, piece, legend[kind]))
+    return highlights
+
+highlights = semantic_highlights(uri, sample)
 check("postfix operators preserve member and keyword highlighting",
       [(line, piece) for line, piece, kind in highlights if kind == "operator"] ==
       [(3, "!"), (4, "!"), (4, "!"), (5, "!=")] and
@@ -1740,6 +1767,103 @@ check("postfix operators preserve member and keyword highlighting",
       (5, "if", "keyword") in highlights and (5, "compareTo", "method") in highlights)
 notify("textDocument/didClose", {"textDocument": {"uri": uri}})
 
+uri = "file:///enum-highlight.moi"
+sample = """package demo
+import moilang.library.core.Error
+public enum UserError : Error {
+    AgeLowerThanEighteen(int8)
+    WrongPassword
+
+    public method code(): int32 {
+        return match this {
+            UserError.AgeLowerThanEighteen(_) -> 18,
+            UserError.WrongPassword -> 17,
+        }
+    }
+}
+"""
+notify("textDocument/didOpen", {"textDocument": {"uri": uri, "version": 1, "text": sample}})
+highlights = semantic_highlights(uri, sample)
+members = [(line, word) for line, word, kind in highlights if kind == "enumMember"]
+payload_types = [word for _, word, kind in highlights if kind == "type"]
+check("enum payload and method return types", "int8" in payload_types and "int32" in payload_types)
+check("enum members with and without payload in declarations and match",
+      members == [(3, "AgeLowerThanEighteen"), (4, "WrongPassword"),
+                  (8, "AgeLowerThanEighteen"), (9, "WrongPassword")])
+definition = request("textDocument/definition", {"textDocument": {"uri": uri},
+                     "position": position(sample, "WrongPassword ->")})["result"]
+check("bare enum member resolves to its declaration", bool(definition) and
+      definition["range"]["start"] == position(sample, "WrongPassword"))
+edited = "package demo\nenum Mode {\n    First // one\n    Second\n    Third, Last\n}\n"
+change(2, edited)
+check("bare variants survive edits, comments and mixed separators",
+      [word for _, word, kind in semantic_highlights(uri, edited) if kind == "enumMember"] ==
+      ["First", "Second", "Third", "Last"])
+notify("textDocument/didClose", {"textDocument": {"uri": uri}})
+
+main = "package demo\nfunc main(): int { let n: uint = 0; return 0 }\n"
+uri = "file:///play-main.moi"
+notify("textDocument/didOpen", {"textDocument": {"uri": uri, "version": 1, "text": main}})
+check("main play command", play_commands() == [
+    {"title": "▶ Run main", "command": "mois.runMain", "arguments": [uri]}])
+types = at("completion", span(main, "uint")["end"])["items"]
+check("wide unsigned completion", {"uint", "uint128", "uint256"} <= {item["label"] for item in types})
+point = span(main, "uint")["end"]
+check("repeat completion preserves items", at("completion", point)["items"] == types)
+def outline():
+    return request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})["result"]
+old_outline = outline()
+old_hover = at("hover", position(main, "main"))
+check("repeat outline and hover", old_outline and old_hover and outline() == old_outline and
+      at("hover", position(main, "main")) == old_hover)
+commented = main + "// café 🐳\n"
+change(2, commented)
+check("trailing comment positions", any("🐳" in word and kind == "comment"
+      for _, word, kind in semantic_highlights(uri, commented)))
+changed = main.replace("main", "work").replace("uint", "bool").replace("= 0", "= true")
+change(3, changed)
+check("edit invalidates position and document caches", outline() != old_outline and
+      at("hover", position(main, "main")) != old_hover and
+      at("completion", point)["items"] != types)
+
+# A single pipe write supplies consecutive incremental edits. A subsequent
+# request must see the final identifier, even with a split frame after it.
+def edit_frame(version, changes):
+    return frame_bytes(dict(jsonrpc="2.0", method="textDocument/didChange", params=dict(
+        textDocument=dict(uri=uri, version=version), contentChanges=changes)))
+prefix = "package demo\nclass User {}\nfunc main(): void { let user = Use"
+cursor = span(prefix, "user = Use")["end"]
+first = edit_frame(4, [dict(text=prefix + " }\n")])
+second = edit_frame(5, [dict(range=dict(start=cursor, end=cursor), text="r()")])
+next_frame = edit_frame(6, [dict(text=main)])
+burst = first + second + next_frame[:12]
+assert proc.stdin.write(burst) == len(burst)
+current = read_message()["params"]
+check("burst publishes latest identifier without waiting for partial header",
+      current.get("version") == 5 and "Use'" not in str(current["diagnostics"]))
+proc.stdin.write(next_frame[12:])
+check("partial frame resumes", read_message()["params"]["version"] == 6)
+before = edit_frame(7, [dict(text=changed)])
+query = frame_bytes(dict(jsonrpc="2.0", id="outline-barrier", method="textDocument/documentSymbol",
+                         params=dict(textDocument=dict(uri=uri))))
+after = edit_frame(8, [dict(text=main)])
+proc.stdin.write(before + query + after)
+check("request observes intervening version", read_message()["params"]["version"] == 7 and
+      read_message()["result"][0]["name"] == "work" and read_message()["params"]["version"] == 8)
+notify("textDocument/didClose", {"textDocument": {"uri": uri}})
+
+uri = "file:///User.test.moi"
+standalone = """package demo
+private func test_CreateUserShouldCreateAnUserObject() {}
+private func test_second(): void {}
+private func helper() {}
+private func test_parameter(value: int): void {}
+private func test_value(): int { return 1 }
+"""
+notify("textDocument/didOpen", {"textDocument": {"uri": uri, "version": 1, "text": standalone}})
+check("individual private test functions without main", [x["arguments"] for x in play_commands()] ==
+      [[uri, "test_CreateUserShouldCreateAnUserObject"], [uri, "test_second"]])
+notify("textDocument/didClose", {"textDocument": {"uri": uri}})
 shutdown = request("shutdown", None)
 check("shutdown", "result" in shutdown and shutdown.get("result") is None)
 notify("exit", {})

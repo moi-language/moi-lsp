@@ -15,17 +15,21 @@ uri = source.as_uri()
 runs = 7
 server = subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 seq = 0
+interactive_ms = []
 
 
-def rpc(method, params, notification=False):
+def rpc(method, params, notification=False, preceding=()):
     global seq
     seq += 1
     msg = dict(jsonrpc="2.0", method=method, params=params)
     if not notification:
         msg["id"] = seq
-    data = json.dumps(msg, ensure_ascii=False).encode()
+    def encode_frame(message):
+        data = json.dumps(message, ensure_ascii=False).encode()
+        return b"Content-Length: %d\r\n\r\n" % len(data) + data
     signal.alarm(60)
-    server.stdin.write(b"Content-Length: %d\r\n\r\n" % len(data) + data)
+    batch = b"".join(encode_frame(dict(jsonrpc="2.0", method=method, params=p)) for p in preceding)
+    server.stdin.write(batch + encode_frame(msg))
     server.stdin.flush()
     if notification and method not in ("textDocument/didOpen", "textDocument/didChange"):
         return
@@ -39,6 +43,8 @@ def rpc(method, params, notification=False):
         reply = json.loads(server.stdout.read(length))
         if notification and reply.get("method") == "textDocument/publishDiagnostics":
             if reply["params"]["uri"] == uri:
+                if preceding and reply["params"]["version"] < params["textDocument"]["version"]:
+                    continue
                 assert reply["params"]["version"] == params["textDocument"]["version"]
                 return reply["params"]["diagnostics"]
         elif "id" in reply:
@@ -55,6 +61,8 @@ def measure(name, action, count=runs):
         result = action(i)
         timings.append((time.perf_counter() - start) * 1000)
         digest.update(json.dumps(result, sort_keys=True).encode())
+    if count > 1:
+        interactive_ms.extend(timings)
     print(f"{name:24} median {statistics.median(timings):8.2f} ms  "
           f"first {timings[0]:8.2f} ms  {digest.hexdigest()[:12]}", flush=True)
 
@@ -106,6 +114,18 @@ try:
         assert any(item["label"] == word for item in page["items"])
         return page
     measure("letter + completion", type_letter, len(word))
+    def burst(i):
+        # Exercise the stale 'Use' diagnostic during fast typing of User().
+        start = "func main(): void { let user = "
+        edits = [dict(textDocument=dict(uri=uri, version=100 + 10*i),
+                      contentChanges=[dict(text="package demo\nclass User {}\n" + start + "}\n")])]
+        for index, char in enumerate("User()"):
+            pos = dict(line=2, character=len(start) + index)
+            edits.append(dict(textDocument=dict(uri=uri, version=101 + 10*i + index),
+                              contentChanges=[dict(range=dict(start=pos, end=pos), text=char)]))
+        return rpc("textDocument/didChange", edits[-1], True, edits[:-1])
+    measure("typing burst", burst)
+    print(f"Interactive total ({len(interactive_ms)} requests with edits) {sum(interactive_ms):.2f} ms", flush=True)
     rpc("shutdown", None)
     rpc("exit", {}, True)
     server.wait(timeout=5)

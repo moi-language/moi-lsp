@@ -167,10 +167,10 @@ class Library {
 
     private static method suggestEntry(entry: Document, facts: FileFacts, query: Query, needle: int[], items: CompletionItem[], contextual: bool, automatic: bool): void {
         var j = 0
-        while j < entry.facts.symbols.len() && (contextual || items.len() < 200) {
-            let symbol = lspSymbolAt(entry.facts.symbols, j)
+        entry.facts.indexTop()
+        while j < entry.facts.topSymbols.len() && (contextual || items.len() < 200) {
+            let symbol = lspSymbolAt(entry.facts.symbols, entry.facts.topSymbols[j])
             j = j + 1
-            if symbol.owner >= 0 { continue }
             let score = Query.matchName(symbol.name, needle)
             if score == 0 { continue }
             let available = Library.available(facts, entry)
@@ -184,6 +184,7 @@ class Library {
             if automatic && needle.len() < 3 && available == false { expand = false }
             if entry.facts.bytes.len() == 0 && (expand || Library.optionFactory(entry.path)) {
                 Library.loadMembers(entry)
+                entry.facts.indexTop()
                 j = 0
                 continue
             }
@@ -240,8 +241,8 @@ func lspTypeHeaders(origin: FileFacts, other: FileFacts, documents: Document[], 
     var text = ""
     var includesConstructor = false
     var included: string[] = []
-    var i = 0
-    while i < other.symbols.len() {
+    other.indexTop()
+    for i in other.topSymbols {
         let symbol = lspSymbolAt(other.symbols, i)
         if symbol.owner < 0 && Library.visible(origin, other, symbol) && (symbol.kind == 1 || symbol.kind == 5 || symbol.kind == 2 || symbol.kind == 6 || symbol.kind == 7 || symbol.kind == 8) {
             var j = 0
@@ -295,7 +296,6 @@ func lspTypeHeaders(origin: FileFacts, other: FileFacts, documents: Document[], 
                 j = j + 1
             }
         }
-        i = i + 1
     }
     if includesConstructor {
         for dependency in other.symbols {

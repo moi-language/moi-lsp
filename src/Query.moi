@@ -43,6 +43,14 @@ class CompletionItem {
 }
 
 class Query {
+    public static method primitiveType(piece: string): bool {
+        return piece == "int" || piece == "int8" || piece == "int16" || piece == "int32" || piece == "int64" ||
+           piece == "int128" || piece == "int256" || piece == "uint" || piece == "uint8" ||
+           piece == "uint16" || piece == "uint32" || piece == "uint64" || piece == "uint128" ||
+           piece == "uint256" || piece == "float64" || piece == "float128" || piece == "float256" ||
+           piece == "string" || piece == "bool" || piece == "void"
+    }
+
     public var documents: Document[] = []
     public var modules: Document[] = []
 
@@ -323,7 +331,7 @@ class Query {
                 var instance = ""
                 if first >= 0 {
                     let last = facts.tokens[beforeDot - 1].kind
-                    if last == 18 || last == 22 || facts.receiverDot == facts.tokens[beforeDot].start {
+                    if last == 18 || last == 22 || last == lspTokenId(LspTokenKind.Bang) || facts.receiverDot == facts.tokens[beforeDot].start {
                         instance = Receiver.infer(facts, first, beforeDot, request.end)
                     }
                     if first == beforeDot - 1 && last == 3 { instance = "string" }
@@ -342,7 +350,7 @@ class Query {
                 }
             } else {
                 if typeContext(facts, offset, prefix) {
-                    addWords("int int8 int16 int32 int64 uint8 uint16 uint32 uint64 string bool void", prefix, 25, "type", items)
+                    addWords("int int8 int16 int32 int64 int128 int256 uint uint8 uint16 uint32 uint64 uint128 uint256 float64 float128 float256 string bool void", prefix, 25, "type", items)
                 } else {
                     addKeywords(prefix, items)
                     let before = facts.tokenBefore(offset)
@@ -763,16 +771,18 @@ class Query {
     }
 
     private method addWords(words: string, prefix: string, kind: int, detail: string, items: CompletionItem[]): void {
+        let needle = textBytes(lspLower(prefix))
         let parts = TextCodec.split(words, " ")
         var index = 0
         while index < parts.len() {
             let word = parts[index]
-            if score(word, prefix) > 0 {
+            let group = Query.matchName(word, needle)
+            if group > 0 {
                 let item = CompletionItem()
                 item.label = word
                 item.kind = kind
                 item.detail = detail
-                item.sortGroup = score(word, prefix)
+                item.sortGroup = group
                 items.push(item)
             }
             index = index + 1
@@ -832,14 +842,14 @@ class Query {
     }
 
     public method findTop(facts: FileFacts, name: string): int {
-        var index = 0
-        var found = -1
-        while index < facts.symbols.len() {
-            let symbol = lspSymbolAt(facts.symbols, index)
-            if symbol.owner < 0 && symbol.name == name { found = index }
-            index = index + 1
+        facts.indexTop()
+        var index = facts.topSymbols.len() - 1
+        while index >= 0 {
+            let at = facts.topSymbols[index]
+            if facts.symbols[at].name == name { return at }
+            index = index - 1
         }
-        return found
+        return -1
     }
 
     private method semanticType(facts: FileFacts, token: Token, index: int): int {
@@ -872,6 +882,9 @@ class Query {
            facts.tokens[index - 1].kind == lspTokenId(LspTokenKind.Dot) &&
            facts.tokens[index + 1].kind == lspTokenId(LspTokenKind.OpenParen) { return 12 }
         let piece = facts.tokenText(token)
+        // Built-in types have no declaration symbol. Respect resolved
+        // parameters, locals and members before using their spelling.
+        if Query.primitiveType(piece) { return 1 }
         if piece != "" && lspContains("ABCDEFGHIJKLMNOPQRSTUVWXYZ", lspSlice(piece, 0, 1)) {
             return 1
         }
