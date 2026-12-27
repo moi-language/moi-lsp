@@ -125,6 +125,7 @@ with open(os.path.join(root, "VERSION")) as version_file:
     check("server version", init["result"]["serverInfo"]["version"] == version_file.read().strip())
 caps = init.get("result", {}).get("capabilities", {})
 check("initialize", caps.get("hoverProvider") is True and caps.get("definitionProvider") is True)
+check("request full text on save", caps["textDocumentSync"]["save"] == {"includeText": True})
 notify("initialized", {})
 import pathlib, tempfile
 with tempfile.TemporaryDirectory(dir=os.path.join(root, "build")) as workspace:
@@ -326,6 +327,15 @@ for i in range(0, len(tokens), 5):
     spans.append((line, col, length))
 check("UTF-16 token", (6, 19, 9) in spans)
 
+def span(text, needle):
+    start = position(text, needle)
+    return {"start": start, "end": {**start, "character": start["character"] +
+                                     len(needle.encode("utf-16-le")) // 2}}
+
+def fixes(text, name):
+    return at("codeAction", position(text, name), range=span(text, name),
+              context={"diagnostics": []})
+
 # Compare actual LSP navigation to the self-hosted compiler's checked-in snapshot.
 if os.environ.get("MOIL_FIXTURES"):
     # A nested empty object or array must consume only its own delimiter.
@@ -359,11 +369,6 @@ if os.environ.get("MOIL_FIXTURES"):
               definition["uri"] == uri and definition["range"]["start"] == from_byte(target["start"]))
 
     # A line-only lowering error must not paint the entire statement.
-    def span(text, needle):
-        start = position(text, needle)
-        return {"start": start, "end": {**start, "character": start["character"] +
-                                         len(needle.encode("utf-16-le")) // 2}}
-
     cases = """package demo
 struct Point {
     public var x: int
@@ -399,10 +404,6 @@ func main(): int {
     def complete_after(text, needle):
         loc = span(text, needle)["end"]
         return {it["label"]: it for it in at("completion", loc)["items"]}
-
-    def fixes(text, name):
-        return at("codeAction", position(text, name), range=span(text, name),
-                  context={"diagnostics": []})
 
     path = "moilang.library.collections.map.LinearMap"
     demo = """package demo
@@ -1418,6 +1419,271 @@ func recover(result: Result<int, Error>): Result<int, Error> {
             notify("textDocument/didClose", {"textDocument": {"uri": closed}})
             read_message()
     uri = other_uri
+
+# Exercise the same raw generic contract shown in the editor.
+uri = "file:///tmp/Contracts.test.moi"
+raw = ("package dx\nimport moilang.library.core.comparison.Comparable\n"
+       "public class User : Comparable {}\n")
+notify("textDocument/didOpen", {"textDocument": {"uri": uri, "version": 1, "text": raw}})
+errors = read_message()["params"]["diagnostics"]
+check("explain missing type and specialized method", any(
+    d["code"] == 4012 and "Comparable<User>" in d["message"] and
+    "compareTo(other: User): int32" in d["message"] for d in errors))
+actions = fixes(raw, "Comparable {}")
+check("specialize and implement, or specialize only", len(actions) == 2)
+if actions:
+    edits = next(a for a in actions if a["isPreferred"])["edit"]["changes"][uri]
+    applied = raw.splitlines(keepends=True)
+    for edit in sorted(edits, key=lambda e: e["range"]["start"]["character"], reverse=True):
+        pt = edit["range"]["start"]
+        line, col = pt["line"], pt["character"]
+        applied[line] = applied[line][:col] + edit["newText"] + applied[line][col:]
+    completed = "".join(applied).replace("// TODO: implement", "return 0")
+    check("complete comparable body", not change(2, completed))
+
+def lens_titles():
+    rows = request("textDocument/codeLens", {"textDocument": {"uri": uri}})["result"]
+    return [request("codeLens/resolve", row)["result"]["command"]["title"] for row in rows]
+
+check("specialized implementation lens", any("Implements Comparable<User>.compareTo" in t for t in lens_titles()))
+group = ("package dx\ninterface Sink<T> { method put(value: T); method flush(); method close(); }\n"
+         "class Log : Sink<string> { public method put(s: string): void {} }\n")
+errors = change(3, group)
+check("list only missing methods", any("flush()" in d["message"] and "close()" in d["message"]
+      and "put(" not in d["message"] for d in errors))
+actions = fixes(group, "Log")
+check("individual and bulk fixes at class", len(actions) == 3 and sum(a["isPreferred"] for a in actions) == 1)
+if actions:
+    edit, = next(a for a in actions if a["isPreferred"])["edit"]["changes"][uri]
+    ready = group[:-2] + edit["newText"] + group[-2:]
+    check("bulk fix clears contract", not change(4, ready) and not fixes(ready, "Log"))
+    check("reverse implementation lens", any("1 implementation in Log" in t for t in lens_titles()))
+    hits = at("implementation", position(ready, "put(value"))
+    check("navigate to concrete method", len(hits) == 1 and hits[0]["range"]["start"] == position(ready, "put(s"))
+wrong = group.replace("s: string", "s: int")
+errors = change(5, wrong)
+check("incompatible method has expected signature", any("Incompatible" in d["message"]
+      and "put(value: string)" in d["message"] for d in errors))
+check("never duplicate existing member", all("method put" not in e["newText"]
+      for a in fixes(wrong, "Log") for e in a["edit"]["changes"][uri]))
+
+cases = """package dx
+import moilang.library.testing.TestRunner
+import moilang.library.testing.TestSuite
+import moilang.library.testing.assertions.Assertions
+func addition(checks: Assertions): void {}
+func main(): int {
+    let runner = TestRunner()
+    let suite = TestSuite(runner, "math")
+    suite.add("add two", addition)
+    runner.add("smoke", addition)
+    return 0
+}
+"""
+change(6, cases)
+titles = lens_titles()
+check("test suite and direct registration", any("math/add two, smoke" in t for t in titles)
+      and any("2 tests" in t for t in titles))
+outline = request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})["result"]
+check("test names in outline", any(s.get("detail") == "math/add two, smoke" for s in outline))
+check("typing triggers", set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_.:@")
+      <= set(caps["completionProvider"]["triggerCharacters"]))
+for i, prefix in enumerate(("a", "ad", "add")):
+    typing = "package dx\nfunc run(addition: int): int { return " + prefix + " }\n"
+    change(7 + i, typing)
+    page = at("completion", span(typing, "return " + prefix)["end"],
+              context={"triggerKind": 2, "triggerCharacter": prefix[-1]})
+    check("fresh completion at " + prefix, page["isIncomplete"] and any(
+        item["label"] == "addition" for item in page["items"]))
+
+def overrides(version, text, fragment):
+    change(version, text)
+    point = span(text, fragment)["end"]
+    page = at("completion", point, context={"triggerKind": 2, "triggerCharacter": fragment[-1]})
+    return {item["label"]: item for item in page["items"]}
+
+for version, fragment in enumerate(("override", "override ", "public override method ", "override method pu"), 10):
+    typing = ("package dx\ninterface Sink<T> { method put(value: T); method flush(); }\n"
+              "class Log : Sink<string> {\n\tmethod flush(): void {}\n\t" + fragment + "\n}\n")
+    choices = overrides(version, typing, fragment)
+    check("override suggestions after " + repr(fragment), set(choices) == {"put"})
+    if "put" in choices:
+        item = choices["put"]
+        edit = item["textEdit"]
+        check("override specializes without duplicate modifiers " + str(version),
+              "Sink<string>" in item["detail"] and item["insertTextFormat"] == 2
+              and edit["range"]["start"] == position(typing, "override")
+              and edit["range"]["end"] == span(typing, fragment)["end"]
+              and edit["newText"].startswith(("" if fragment.startswith("public") else "public ") +
+                  "override method put(value: string): void {\n\t\t")
+              and "${0:" in edit["newText"])
+
+choices = overrides(14, raw.replace("{}", "{\n    override\n}"), "override")
+check("raw override specializes header", "compareTo" in choices and
+      choices["compareTo"]["additionalTextEdits"][0]["newText"] == "<User>")
+private = "package dx\ninterface Print { method print(); }\nclass Log : Print { private method print(): void {} }"
+change(15, private)
+actions = fixes(private, "Log")
+check("visibility fix preserves existing body", len(actions) == 1 and
+      actions[0]["edit"]["changes"][uri] == [{"range": span(private, "private"), "newText": "public"}])
+nested = raw.replace("{}", "{ public method f(): void { override } }")
+check("no overrides inside methods", "compareTo" not in overrides(16, nested, "override"))
+
+exact = raw.replace("Comparable {}", "Comparable<User> {\n    override method compareTo\n}")
+check("keep completion through the last letter", "compareTo" in overrides(17, exact, "override method compareTo"))
+both = ("package dx\ninterface Sink<T> { method put(value: T); }\n"
+        "interface Log { method flush(); }\nclass Output : Sink<string>, Log {\n    override\n}")
+check("offer methods across interfaces", set(overrides(18, both, "override")) == {"put", "flush"})
+
+decl = "package dx\nclass Item { public method count(): int { return 1 } }\n"
+change(19, decl)
+row, = request("textDocument/codeLens", {"textDocument": {"uri": uri}})["result"]
+command = request("codeLens/resolve", row)["result"]["command"]
+change(20, decl.replace("class Item", "class Extra {}\nclass Item"))
+check("click rebinds unchanged declaration", request("workspace/executeCommand", command).get("result", False) is None)
+check("stale range rejected", request("codeLens/resolve", row)["error"]["code"] == -32801)
+change(21, decl.replace("Item", "Other"))
+check("click rejects changed owner", request("workspace/executeCommand", command)["error"]["code"] == -32801)
+
+provider = "file:///tmp/Channel.moi"
+channel = "package dx\ninterface Channel { method receive(); }\n"
+notify("textDocument/didOpen", {"textDocument": {"uri": provider, "version": 1, "text": channel}})
+read_message()
+client = "package dx\nclass Client : Channel {}\n"
+change(22, client)
+check("sibling requirement before edit", any("receive" in a["title"] for a in fixes(client, "Channel")))
+notify("textDocument/didChange", {"textDocument": {"uri": provider, "version": 2},
+       "contentChanges": [{"text": channel.replace("receive", "send")}]})
+check("same-package contract refresh", any("send" in a["title"] for a in fixes(client, "Channel")))
+
+age_sample = """package demo
+import moilang.library.time.LocalDate
+import moilang.library.core.Result
+func main(): int32 {
+    let now = LocalDate(2025, 2, 28)
+    let birthDate = LocalDate(2000, 2, 29)
+    let age = match now.minus(birthDate) {
+        Result.Success(years) -> years,
+        Result.Failure(_) -> -1
+    }
+    return age
+}
+"""
+check("match on date subtraction", change(23, age_sample) == [])
+fallible = """package demo
+import moilang.library.core.Error
+import moilang.library.core.Result
+class Invalid : Error {
+    public constructor() {}
+    public method code(): int32 { return 1 }
+    public method message(): string { return "invalid" }
+}
+class Score {
+    public var value: int32
+    public constructor(value: int32) {
+        if value < 0 { return Invalid() }
+        this.value = value
+    }
+}
+func main(): int32 {
+    let score: Result<Score, ScoreError> = Score(42)
+    return match score { Result.Success(s) -> s.value, Result.Failure(_) -> 0 }
+}
+"""
+check("inferred constructor enum", change(24, fallible) == [])
+errors = change(25, fallible.replace("return Invalid()", "return 42"))
+check("invalid constructor return", any(e["code"] == 4057 for e in errors))
+threshold = """package demo
+import moilang.library.time.LocalDate
+import moilang.library.core.Error
+import moilang.library.core.Result
+public enum UserError : Error {
+    Underage(int32)
+    public method code(): int32 { return 18 }
+    public method message(): string { return "underage" }
+}
+class User {
+    birthDate: LocalDate
+    public constructor(birthDate: LocalDate) {
+        let now: LocalDate = LocalDate.now()!
+        let eighteenYearsAgo = now.minusYears(18)!
+        if (birthDate.compareTo(eighteenYearsAgo) == -1) {
+            return UserError.Underage(now.minus(birthDate)!)
+        }
+        this.birthDate = birthDate
+    }
+}
+"""
+check("early constructor failure before assignment", change(26, threshold) == [])
+errors = change(27, threshold.replace("this.birthDate = birthDate", ""))
+check("missing initialization on success", any(e["code"] == 4055 for e in errors))
+check("local result assertion", change(28, age_sample.replace(
+    "return age", "return now.minusYears(18)!!.year()")) == [])
+
+with tempfile.TemporaryDirectory(dir=os.path.join(root, "build")) as workspace:
+    saved_path = pathlib.Path(workspace) / "User.moi"
+    uri = saved_path.as_uri()
+    valid = threshold.replace("now: LocalDate", "now").replace("minusYears(18)!", "minusYears(18)!!")
+    valid = valid.replace("== -1", "> 0").replace("return UserError.Underage(now.minus(birthDate)!)",
+        "let age = now.minus(birthDate)!\n            return UserError.Underage(age)")
+    saved_path.write_text(valid)
+    partial = valid.replace("birthDate.compareTo(", "birthDate.(")
+    def saved_diagnostics():
+        while True:
+            msg = read_message()
+            if msg.get("method") == "textDocument/publishDiagnostics" and msg["params"]["uri"] == uri:
+                return msg["params"]["diagnostics"]
+    notify("textDocument/didOpen", {"textDocument": {"uri": uri, "version": 1, "text": partial}})
+    check("missing selector reported", any(e["code"] == 2001 for e in saved_diagnostics()))
+    point = position(partial, "(eighteenYearsAgo)")
+    notify("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+        "contentChanges": [{"range": {"start": point, "end": point}, "text": "compareTo"}]})
+    check("completed comparison clears syntax diagnostic", saved_diagnostics() == [])
+    check("incomplete selector before save", any(e["code"] == 2001 for e in change(3, partial)))
+    notify("textDocument/didSave", {"textDocument": {"uri": uri}})
+    check("save without text reconciles disk snapshot", saved_diagnostics() == [])
+    saved_path.write_text(partial)
+    check("incomplete selector before full save", any(e["code"] == 2001 for e in change(4, partial)))
+    notify("textDocument/didSave", {"textDocument": {"uri": uri}, "text": valid})
+    check("saved text takes precedence over disk", saved_diagnostics() == [])
+    notify("textDocument/didClose", {"textDocument": {"uri": uri}})
+
+with tempfile.TemporaryDirectory(dir=os.path.join(root, "build")) as workspace:
+    folder = pathlib.Path(workspace)
+    (folder / "model").mkdir()
+    (folder / "moislang.properties").write_text("root.package=demo\n")
+    provider = """package demo.model
+import moilang.library.core.Error
+public class InvalidValue : Error {
+    public method code(): int32 { return 1 }
+    public method message(): string { return "invalid" }
+}
+public class Checked<T> {
+    public var value: T
+    public constructor(value: T, ok: bool) {
+        if !ok { return InvalidValue() }
+        this.value = value
+    }
+}
+"""
+    (folder / "model" / "Checked.moi").write_text(provider)
+    uri = (folder / "Main.moi").as_uri()
+    client = """package demo
+import demo.model.Checked
+func main(): int32 {
+    let checked = Checked<int32>(42, true)
+    if checked.isSuccess() { return 42 }
+    return 1
+}
+"""
+    notify("textDocument/didOpen", {"textDocument": {"uri": uri, "version": 1, "text": client}})
+    hover = request("textDocument/hover", {"textDocument": {"uri": uri}, "position": position(client, "checked =")})
+    check("imported constructor preserves generic result", "Result<Checked<int32>, CheckedError>" in
+          hover.get("result", {}).get("contents", {}).get("value", ""))
+    check("result member available without explicit import", change(2, client) == [])
+    errors = change(3, client.replace("checked.isSuccess()", "checked.read()"))
+    check("result member diagnostic", any(e["code"] == 4060 for e in errors))
+    notify("textDocument/didClose", {"textDocument": {"uri": uri}})
 
 shutdown = request("shutdown", None)
 check("shutdown", "result" in shutdown and shutdown.get("result") is None)

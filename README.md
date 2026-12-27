@@ -163,7 +163,10 @@ An explicit import naming a known inaccessible type reports MOISL6009 even when 
 - Prefix matches rank ahead of subsequence matches. Within each group, local variables and visible declarations rank ahead of new imports. Start typing to include functions outside the current scope.
 - Clients that advertise snippet support can insert a function or method call with the cursor between the parentheses. Existing parentheses are preserved.
 - Type `IntM` and select `IntMap` to add `import moilang.library.collections.map.IntMap`. An existing package or type import is reused.
-- On a missing method diagnostic (4012), place the cursor on the interface name in `class Car : Automobile` and choose **Implement 'beep' from 'Automobile'**. The quick fix inserts a public override with the declared signature and a TODO. Complete the body, including any required return value. If a method with that name already exists, correct its signature manually.
+- In a class body, type `override` or `public override method` to choose an outstanding interface method. For `User : Comparable<User>`, selecting `compareTo` inserts `public override method compareTo(other: User): int32` with an editable body. Supply the return value.
+- At a class or interface name in the class header, choose a single missing method or implement all missing methods of that interface. Diagnostic 4012 lists expected signatures and distinguishes missing methods from incompatible members. A matching private method can be made public without replacing its body.
+- For a bare one-parameter interface such as `Comparable`, a non-generic class can use its own type as the argument. The action title shows this choice. If the interface needs another type, write that argument explicitly before generating methods.
+- The server advertises letters, underscore, space and punctuation triggers. Active completion lists request fresh results as the prefix changes. The editor controls request timing.
 - On an unresolved class name, use the editor's quick fix to insert the import. Complete a path directly after `import moilang.library.`.
 - For a variable of type `IntMap`, type `table.` to see its public methods.
 - Type `User::` or `user::` for typed class and property references. Completion shows the receiver and result types and adds the matching `moilang.library.reflection` import. Use `User::name.getter()` as a Flow mapper.
@@ -348,7 +351,10 @@ with the inferred element type.
 
 - For a field written as `int id`, diagnostic 2001 offers a quick fix to write `id: int`. The edit preserves visibility, initializers and surrounding text. After a declaration colon, completion suggests types.
 - For `add(1)` with the declaration above, diagnostic 4006 names the callee and reports the expected and supplied counts. The expected count comes from the resolved compiler signature. A method's receiver is excluded.
-- Functions and methods have reference lenses. The client resolves each count on demand. Activating a lens shows up to 20 reference line numbers in the current file. The server rejects stale lenses after an edit.
+- Functions and methods have reference lenses. The client resolves each count on demand. Activating a lens shows up to 20 reference line numbers in the current file. After an edit, the server rejects stale ranges. A click on an older lens can still resolve a unique declaration with the same owner and signature.
+- An implementation lens names the interface and method. An interface method shows its matching implementations in analyzed buffers. Use **Go to Implementation** on that declaration to navigate to them.
+- In `*.test.moi`, lenses and outline details show literal case names registered from `main` through `TestRunner.add`, `TestSuite.add` and `TestSuite.addWithFixture` with named functions. The lens on `main` counts those registrations. Discovery is static and does not run tests.
+- To show lenses above declarations in Zed, set `"code_lens": "on"` in user settings.
 
 ## What the editor gets
 
@@ -375,7 +381,10 @@ Positions and semantic token lengths use UTF-16. The server accepts incremental 
 | `src/Server.moi` | LSP session, documents, and cross-file queries |
 | `scripts/library-index.awk`, `src/Library.moi` | Embedded library signatures and import suggestions |
 | `src/Moidoc.moi` | Documentation tags and Markdown rendering |
-| `src/ReferenceLens.moi` | Deferred file-local reference counts |
+| `src/ReferenceLens.moi` | Deferred reference counts, implementations and test lenses |
+| `src/Contracts.moi` | Interface resolution, signature matching and contract diagnostics |
+| `src/OverrideCompletion.moi` | Method suggestions and edits after override |
+| `src/TestCases.moi` | Static discovery of registered test cases |
 | `src/DiagnosticRanges.moi` | Diagnostic locations and contextual messages |
 | `src/Lexer.moi` | Tokens and lexical diagnostics |
 | `src/CompilerAnalysis.moi` | Compiler diagnostics, declarations, scopes and use targets |

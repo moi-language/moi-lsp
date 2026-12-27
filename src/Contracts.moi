@@ -1,0 +1,231 @@
+package mois.lsp
+
+import mois.lsp.Access
+import mois.lsp.DeepCompletion
+import mois.lsp.EditorKinds
+import mois.lsp.Facts
+import mois.lsp.Library
+import mois.lsp.Lexer
+import mois.lsp.Query
+import mois.lsp.Server
+import mois.lsp.Strings
+
+func lspContractAt(rows: Contract[], index: int): Contract { return rows[index] }
+
+// Keep the compiler's decision and span. Resolve the complete set of
+// requirements independently of which failure the compiler reported first.
+class Contracts {
+    public static method collect(document: Document, documents: Document[], modules: Document[]): void {
+        let facts = lspSnapshot(document)
+        var i = 0
+        while i < facts.symbols.len() {
+            let owner = lspSymbolAt(facts.symbols, i)
+            if owner.kind == lspSymbolId(LspSymbolKind.Class) {
+                var j = 0
+                while j < owner.contracts.len() {
+                    Contracts.resolve(document, i, lspContractAt(owner.contracts, j), documents, modules)
+                    j = j + 1
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    // A same-package contract does not need an explicit import.
+    public static method dependsOn(facts: FileFacts, uri: string, documents: Document[], provider: int): bool {
+        var i = 0
+        while i < facts.symbols.len() {
+            let symbol = lspSymbolAt(facts.symbols, i)
+            var j = 0
+            while j < symbol.contracts.len() {
+                let ref = lspContractAt(symbol.contracts, j)
+                if ref.uri == uri { return true }
+                if ref.open < 0 && provider >= 0 && facts.packageName == documents[provider].facts.packageName {
+                    let query = Query()
+                    if query.findTop(documents[provider].facts, ref.name) >= 0 { return true }
+                }
+                j = j + 1
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // Match the declaring file as well as the name to disambiguate packages.
+    public static method implementations(document: Document, index: int, documents: Document[], files: int[], members: int[]): bool {
+        let symbol = lspSymbolAt(document.facts.symbols, index)
+        var owner = index
+        if symbol.kind == lspSymbolId(LspSymbolKind.Method) { owner = symbol.owner }
+        if owner < 0 { return false }
+        let declaration = lspSymbolAt(document.facts.symbols, owner)
+        if declaration.kind != lspSymbolId(LspSymbolKind.Interface) && declaration.kind != lspSymbolId(LspSymbolKind.Trait) { return false }
+        var i = 0
+        while i < documents.len() {
+            let facts = lspSnapshot(documents[i])
+            var j = 0
+            while j < facts.symbols.len() {
+                let target = lspSymbolAt(facts.symbols, j)
+                var k = 0
+                while k < target.contracts.len() {
+                    let ref = lspContractAt(target.contracts, k)
+                    k = k + 1
+                    if ref.open < 0 || ref.uri != document.uri || ref.name != declaration.name { continue }
+                    if owner == index { files.push(i); members.push(j); continue }
+                    var m = 0
+                    while m < ref.matches.len() {
+                        if facts.symbols[ref.matches[m]].name == symbol.name { files.push(i); members.push(ref.matches[m]) }
+                        m = m + 1
+                    }
+                }
+                j = j + 1
+            }
+            i = i + 1
+        }
+        return true
+    }
+
+    private static method resolve(document: Document, owner: int, ref: Contract, documents: Document[], modules: Document[]): void {
+        let query = Query()
+        let facts = lspSnapshot(document)
+        ref.uri = document.uri
+        var source = lspSnapshot(document)
+        var contract = query.findTop(source, ref.name)
+        if contract < 0 {
+            let index = DeepCompletion.preferred(facts, ref.name, documents, modules)
+            if index < 0 { return }
+            if index < documents.len() {
+                ref.uri = documents[index].uri
+                source = lspSnapshot(documents[index])
+            }
+            else {
+                let entry = lspDocumentAt(modules, index - documents.len())
+                if Library.available(facts, entry) == false { return }
+                ref.uri = ""
+                Library.loadMembers(entry)
+                source = lspSnapshot(entry)
+            }
+            contract = query.findTop(source, ref.name)
+        }
+        if contract < 0 { return }
+        let declaration = lspSymbolAt(source.symbols, contract)
+        if declaration.kind != lspSymbolId(LspSymbolKind.Interface) && declaration.kind != lspSymbolId(LspSymbolKind.Trait) { return }
+        let target = lspSymbolAt(facts.symbols, owner)
+        var open = facts.tokenBefore(ref.end) + 1
+        while open < facts.tokens.len() && facts.tokens[open].start < target.rangeEnd && facts.tokens[open].kind != lspTokenId(LspTokenKind.OpenBrace) { open = open + 1 }
+        if open >= facts.tokens.len() || facts.tokens[open].start >= target.rangeEnd { return }
+        ref.open = open
+        let params = MemberTypes()
+        params.bind(declaration.detail, ref.instance)
+        if params.names.len() > 0 && ref.instance == ref.name {
+            ref.unresolved = true
+            if params.names.len() == 1 && lspStarts(target.detail, "class " + target.name + "<") == false {
+                ref.argument = "<" + target.name + ">"
+                ref.instance = ref.name + ref.argument
+            }
+        }
+        var i = 0
+        while i < source.symbols.len() {
+            let member = lspSymbolAt(source.symbols, i)
+            if member.owner == contract && member.kind == lspSymbolId(LspSymbolKind.Method) && member.isStatic == false && member.isPrivate == false && member.hasBody == false {
+                let detail = query.memberDetail(declaration.detail, ref.instance, member.detail, "")
+                var required = Contracts.signature(detail)
+                if member.schedulesTask { required = "pulsar " + required }
+                Contracts.requirement(facts, owner, ref, member.name, required)
+            }
+            i = i + 1
+        }
+        i = 0
+        while i < facts.diagnostics.len() {
+            let issue = lspDiagnosticAt(facts.diagnostics, i)
+            if issue.code == 4012 && issue.start >= ref.start && issue.start < ref.end {
+                var message = "'" + target.name + "' does not implement '" + ref.instance + "'."
+                if ref.unresolved {
+                    message = "Specify the type arguments for " + declaration.detail + "."
+                    if ref.argument != "" { message = message + " For example, use " + ref.instance + "." }
+                }
+                if ref.missing.len() > 0 {
+                    message = message + "\nMissing public methods:"
+                    var j = 0
+                    while j < ref.missing.len() {
+                        message = message + "\n  public override " + ref.signatures[ref.missing[j]]
+                        j = j + 1
+                    }
+                }
+                if ref.conflicts != "" { message = message + "\nIncompatible members. Expected:" + ref.conflicts }
+                if ref.unresolved || ref.missing.len() > 0 || ref.conflicts != "" { issue.message = message }
+            }
+            i = i + 1
+        }
+    }
+
+    private static method signature(detail: string): string {
+        if lspEnds(detail, ")") { return detail + ": void" }
+        return detail
+    }
+
+    // Parameter names and spacing are not part of a method's type.
+    private static method shape(detail: string): string {
+        let bytes = textBytes(detail)
+        var result: int[] = []
+        var depth = 0
+        var skip = false
+        var i = 0
+        while i < bytes.len() {
+            let b = bytes[i]
+            if b == 58 || b == 41 { skip = false }
+            if skip == false && lspLetterByte(b) {
+                let start = i
+                while i < bytes.len() && lspIdentByte(bytes[i]) { i = i + 1 }
+                var word = lspPart(bytes, start, i)
+                if word == "int" { word = "int32" }
+                let spelling = textBytes(word)
+                var j = 0
+                while j < spelling.len() { result.push(spelling[j]); j = j + 1 }
+                continue
+            }
+            if skip == false && b > 32 { result.push(b) }
+            if b == 40 || b == 60 { depth = depth + 1 }
+            if b == 41 || (b == 62 && bytes[i - 1] != 45) { depth = depth - 1 }
+            if depth == 1 && (b == 40 || b == 44) { skip = true }
+            i = i + 1
+        }
+        return bytesText(result)
+    }
+
+    private static method requirement(facts: FileFacts, owner: int, ref: Contract, name: string, signature: string): void {
+        let index = ref.names.len()
+        ref.names.push(name)
+        ref.signatures.push(signature)
+        var found = false
+        var i = 0
+        while i < facts.symbols.len() {
+            let candidate = lspSymbolAt(facts.symbols, i)
+            if candidate.owner == owner && candidate.name == name {
+                // The user may have typed the full method name without
+                // accepting its completion yet. No signature exists until '('.
+                if candidate.kind == lspSymbolId(LspSymbolKind.Method) && candidate.hasBody == false && lspIndex(candidate.detail, "(") < 0 {
+                    i = i + 1
+                    continue
+                }
+                found = true
+                var actual = Contracts.signature(candidate.detail)
+                if candidate.schedulesTask { actual = "pulsar " + actual }
+                if candidate.isStatic == false && candidate.hasBody && Contracts.shape(actual) == Contracts.shape(signature) {
+                    if candidate.isPrivate {
+                        ref.privateMembers.push(i)
+                        break
+                    }
+                    if ref.unresolved == false {
+                        ref.matches.push(i)
+                        if candidate.implementation != "" { candidate.implementation = candidate.implementation + ", " }
+                        candidate.implementation = candidate.implementation + ref.instance + "." + name
+                    }
+                    return
+                }
+            }
+            i = i + 1
+        }
+        if found { ref.conflicts = ref.conflicts + "\n  public override " + signature }
+        else { ref.missing.push(index) }
+    }
+}

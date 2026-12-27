@@ -16,6 +16,20 @@ import mois.lsp.TextCodec
 // Library declarations are immutable and separate from editable documents.
 // They have no file URI on machines without the toolchain sources.
 class Library {
+    // A signature without the body loses the inferred error set. The
+    // compiler still decides which returns and bangs belong to this scope.
+    public static method needsConstructorBody(facts: FileFacts, member: Symbol): bool {
+        if !member.isConstructor || !member.hasBody { return false }
+        let body = lspPart(facts.bytes, member.rangeStart, member.rangeEnd)
+        return lspContains(body, "return") || lspContains(body, "!")
+    }
+
+    public static method hasConstructorEffects(facts: FileFacts): bool {
+        for member in facts.symbols {
+            if Library.needsConstructorBody(facts, member) { return true }
+        }
+        return false
+    }
     public static method load(modules: Document[]): void {
         if modules.len() > 0 { return }
         lspLibraryIndex(modules)
@@ -136,34 +150,39 @@ class Library {
             let entry = lspDocumentAt(modules, i)
             i = i + 1
             if Library.optionFactory(entry.path) {
-                Library.suggestEntry(entry, facts, query, textBytes(lspLower(request.prefix)), items, true)
+                Library.suggestEntry(entry, facts, query, textBytes(lspLower(request.prefix)), items, true, false)
             }
         }
     }
 
-    public static method suggest(modules: Document[], facts: FileFacts, prefix: string, items: CompletionItem[]): void {
+    public static method suggest(modules: Document[], facts: FileFacts, prefix: string, items: CompletionItem[], automatic: bool): void {
         let query = Query()
         var i = 0
         let needle = textBytes(lspLower(prefix))
         while i < modules.len() && items.len() < 200 {
-            Library.suggestEntry(modules[i], facts, query, needle, items, false)
+            Library.suggestEntry(modules[i], facts, query, needle, items, false, automatic)
             i = i + 1
         }
     }
 
-    private static method suggestEntry(entry: Document, facts: FileFacts, query: Query, needle: int[], items: CompletionItem[], contextual: bool): void {
-        let available = Library.available(facts, entry)
+    private static method suggestEntry(entry: Document, facts: FileFacts, query: Query, needle: int[], items: CompletionItem[], contextual: bool, automatic: bool): void {
         var j = 0
         while j < entry.facts.symbols.len() && (contextual || items.len() < 200) {
             let symbol = lspSymbolAt(entry.facts.symbols, j)
             j = j + 1
             if symbol.owner >= 0 { continue }
+            let score = Query.matchName(symbol.name, needle)
+            if score == 0 { continue }
+            let available = Library.available(facts, entry)
             // Keep broad requests useful even in packages with hundreds of functions.
             if contextual == false && needle.len() == 0 && symbol.kind == lspSymbolId(LspSymbolKind.Function) && available == false { continue }
-            let score = Query.matchName(symbol.name, needle)
-            if score == 0 || (score == 2 && needle.len() < 2 && available == false) { continue }
+            if score == 2 && needle.len() < 2 && available == false { continue }
             if query.hasItem(items, symbol.name) || query.findTop(facts, symbol.name) >= 0 { continue }
-            if entry.facts.bytes.len() == 0 && (needle.len() > 0 || Library.optionFactory(entry.path)) {
+            // Use compact export names on broad automatic requests. Expand
+            // documentation once the prefix narrows or completion is invoked.
+            var expand = needle.len() > 0
+            if automatic && needle.len() < 3 && available == false { expand = false }
+            if entry.facts.bytes.len() == 0 && (expand || Library.optionFactory(entry.path)) {
                 Library.loadMembers(entry)
                 j = 0
                 continue
@@ -219,6 +238,8 @@ class Library {
 // buffer first preserves the byte offsets of all editor positions.
 func lspTypeHeaders(origin: FileFacts, other: FileFacts, documents: Document[], docIndex: int): string {
     var text = ""
+    var includesConstructor = false
+    var included: string[] = []
     var i = 0
     while i < other.symbols.len() {
         let symbol = lspSymbolAt(other.symbols, i)
@@ -229,11 +250,19 @@ func lspTypeHeaders(origin: FileFacts, other: FileFacts, documents: Document[], 
                     if symbol.kind != 1 && DeepCompletion.preferred(origin, symbol.name, documents, []) != docIndex { break }
                     if symbol.kind == 7 {
                         text = text + "\n" + lspPart(other.bytes, symbol.rangeStart, symbol.rangeEnd) + "\n"
+                        included.push(symbol.name)
                         break
                     }
                     if symbol.kind == 1 {
                         if origin.packageName != other.packageName { break }
                         text = text + "\n" + symbol.detail + " {}\n"
+                        break
+                    }
+                    let ctor = other.constructorOf(i)
+                    if ctor >= 0 && Library.needsConstructorBody(other, other.symbols[ctor]) {
+                        includesConstructor = true
+                        included.push(symbol.name)
+                        text = text + "\n" + lspPart(other.bytes, symbol.rangeStart, symbol.rangeEnd) + "\n"
                         break
                     }
                     text = text + "\n" + symbol.detail + " {\n"
@@ -267,6 +296,20 @@ func lspTypeHeaders(origin: FileFacts, other: FileFacts, documents: Document[], 
             }
         }
         i = i + 1
+    }
+    if includesConstructor {
+        for dependency in other.symbols {
+            if dependency.owner >= 0 || (dependency.kind != 7 && dependency.kind != 5) { continue }
+            var seen = false
+            for name in included { if name == dependency.name { seen = true } }
+            if seen { continue }
+            for contract in dependency.contracts {
+                if contract.name == "Error" {
+                    text = text + "\n" + lspPart(other.bytes, dependency.rangeStart, dependency.rangeEnd) + "\n"
+                    break
+                }
+            }
+        }
     }
     return text
 }

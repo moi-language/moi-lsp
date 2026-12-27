@@ -32,13 +32,35 @@ class Diagnostic {
     public var severity: int = 1
 }
 
+class Contract {
+    public var uri: string = ""
+    public var matches: int[] = []
+    public var privateMembers: int[] = []
+    public var start: int = 0
+    public var end: int = 0
+    public var open: int = -1
+    public var name: string = ""
+    public var instance: string = ""
+    public var argument: string = ""
+    public var unresolved: bool = false
+    public var names: string[] = []
+    public var signatures: string[] = []
+    public var missing: int[] = []
+    public var conflicts: string = ""
+}
+
 // Symbol kinds: 1 function, 2 struct, 3 field, 4 method, 5 class, 6 trait,
 // 7 enum, 8 interface, 9 enum variant. owner is -1 for a top-level name.
 class Symbol {
+    public var contracts: Contract[] = []
+    public var implementation: string = ""
+    public var testName: string = ""
+    public var hasBody: bool = false
     public var schedulesTask: bool = false
     public var flowExtension: bool = false
     public var implName: string = ""
     public var isConstructor: bool = false
+    public var constructorResult: string = ""
     public var arity: int = -1
     public var projectLocal: bool = false
     // Zero-based argument position. The compiled arity still counts one array.

@@ -67,6 +67,11 @@ class DeepCompletion {
         return DeepCompletion.preferredSymbol(facts, name, documents, modules, true)
     }
 
+    private static method entryAt(documents: Document[], modules: Document[], index: int): Document {
+        if index < documents.len() { return documents[index] }
+        return modules[index - documents.len()]
+    }
+
     private static method preferredSymbol(facts: FileFacts, name: string, documents: Document[], modules: Document[], functionOnly: bool): int {
         let query = Query()
         var selected = -1
@@ -75,9 +80,7 @@ class DeepCompletion {
         while j < documents.len() + modules.len() {
             let candidate = j
             let library = candidate >= documents.len()
-            var entry = Document()
-            if library { entry = lspDocumentAt(modules, candidate - documents.len()) }
-            else { entry = lspDocumentAt(documents, candidate) }
+            let entry = DeepCompletion.entryAt(documents, modules, candidate)
             j = j + 1
             let top = query.findTop(entry.facts, name)
             if top < 0 || entry.facts.symbols[top].isPrivate { continue }
@@ -118,7 +121,10 @@ class DeepCompletion {
                     chosen = lspDocumentAt(modules, selected - documents.len())
                     Library.loadMembers(chosen)
                 } else { chosen = lspDocumentAt(documents, selected) }
-                if DeepCompletion.priority(facts, chosen, name, selected >= documents.len()) == 4 { found.importPath = chosen.path }
+                if DeepCompletion.priority(facts, chosen, name, selected >= documents.len()) == 4 &&
+                   !(chosen.path == "moilang.library.core.Result" && lspStarts(instance, "Result<")) {
+                    found.importPath = chosen.path
+                }
                 if name == "Flow" && chosen.path == "moilang.library.flow.Flow" {
                     adapter = query.findTop(chosen.facts, "IntFlow")
                 }
