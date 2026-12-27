@@ -1,7 +1,7 @@
 name: LSP CI and release
 on:
   push:
-    branches: ['**']
+    branches: [master]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -11,6 +11,11 @@ on:
         required: true
         default: patch
         type: string
+
+# Replace stale PR checks without interrupting a tag, master or manual run.
+concurrency:
+  group: lsp-ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
