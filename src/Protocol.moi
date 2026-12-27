@@ -1,5 +1,12 @@
 package mois.lsp
 
+import mois.lsp.EditorKinds
+import mois.lsp.Access
+import mois.lsp.Facts
+import mois.lsp.Json
+import mois.lsp.Strings
+import mois.lsp.Version
+
 class Protocol {
     public static method version(): string {
         return serverVersion()

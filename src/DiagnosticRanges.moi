@@ -1,6 +1,10 @@
 package mois.lsp
 
-import mois.compiler.analysis.result
+import mois.lsp.EditorKinds
+import mois.lsp.Access
+import mois.lsp.AnalysisResult
+import mois.lsp.Facts
+import mois.lsp.Strings
 
 // Keep all ranges in UTF-8 bytes until Protocol converts them to UTF-16.
 class DiagnosticRanges {
@@ -54,7 +58,7 @@ class DiagnosticRanges {
         if item.code == 4033 {
             let path = lspPart(facts.bytes, item.start, item.end)
             if path == "builtin.io.console" { item.replacement = "moilang.library.io.Console" }
-            else if path == "builtin.runtime" { item.replacement = "moilang.library.runtime.Runtime" }
+            else if path == "builtin.runtime" { item.replacement = "moilang.library.runtime.process.ProcessArguments" }
             else if path == "builtin.memory" || lspStarts(path, "builtin.memory.") {
                 item.replacement = "moilang.library" + lspSlice(path, 7, lspSize(path))
             }
@@ -64,7 +68,10 @@ class DiagnosticRanges {
         if item.code == 4027 {
             let name = lspPart(facts.bytes, item.start, item.end)
             item.message = "Unknown type '" + name + "'. Declare it or import its package."
-            if name == "int63" || name == "uint63" {
+            if name == "unit" {
+                item.replacement = "void"
+                item.message = "The 'unit' type is no longer supported. Use 'void' instead."
+            } else if name == "int63" || name == "uint63" {
                 item.replacement = lspSlice(name, 0, lspSize(name) - 1) + "4"
                 item.message = "Unknown type '" + name + "'. Did you mean '" + item.replacement + "'?"
             }
@@ -94,6 +101,12 @@ class DiagnosticRanges {
             if names.useTargets[low] < 0 {
                 let start = names.useStarts[low]
                 let end = start + names.useLengths[low]
+                // An implicit field can lack a target in the compiler graph
+                // even when the binder resolved it in the enclosing class.
+                if DiagnosticRanges.boundField(facts, start) {
+                    low = low + 1
+                    continue
+                }
                 let name = lspPart(facts.bytes, start, end)
                 // Builtins have no declaration in the source-local graph.
                 if name != "Console" && name != "Runtime" && name != "textBytes" && name != "bytesText" {
@@ -110,6 +123,20 @@ class DiagnosticRanges {
             low = low + 1
         }
         DiagnosticRanges.expression(facts, item)
+    }
+
+    private static method boundField(facts: FileFacts, start: int): bool {
+        var low = 0
+        var high = facts.uses.len()
+        while low < high {
+            let mid = (low + high) / 2
+            if facts.uses[mid].start < start { low = mid + 1 }
+            else { high = mid }
+        }
+        if low >= facts.uses.len() { return false }
+        let use = lspIdentUseAt(facts.uses, low)
+        return use.start == start && use.useKind != 4 && use.targetKind == 1 &&
+            facts.symbols[use.targetIndex].kind == 3 && facts.symbols[use.targetIndex].owner == use.owner
     }
 
     private static method arguments(facts: FileFacts, item: Diagnostic): void {

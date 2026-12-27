@@ -1,5 +1,18 @@
 package mois.lsp
 
+import mois.lsp.EditorKinds
+import mois.lsp.Access
+import mois.lsp.Completion
+import mois.lsp.DeepCompletion
+import mois.lsp.Facts
+import mois.lsp.Json
+import mois.lsp.LibraryIndex
+import mois.lsp.Protocol
+import mois.lsp.Query
+import mois.lsp.Server
+import mois.lsp.Strings
+import mois.lsp.TextCodec
+
 // Library declarations are immutable and separate from editable documents.
 // They have no file URI on machines without the toolchain sources.
 class Library {
@@ -9,7 +22,6 @@ class Library {
         // These intrinsic namespaces have no .moi declaration files.
         Library.register(modules, "moilang.library.reflection.Reflection", "moilang.library.reflection.Reflection", "5Reflection ", "/// Compiler-resolved reflection over public declarations.\nclass Reflection {\n/// Returns the canonical name of the specialized type.\npublic static method typeOf<T>(): string {}\n/// Lists public field names in declaration order. Use comptime for to generate direct field reads.\npublic static method fieldsOf<T>(): string[] {}\n/// Lists public methods excluding constructors.\npublic static method methodsOf<T>(): string[] {}\n/// Lists annotation names without their arguments.\npublic static method annotationsOf<T>(): string[] {}\n/// Tests whether T implements the given contract.\npublic static method implements<T, U>(): bool {}\n/// Returns the payload width in bytes, excluding tags and referenced storage.\npublic static method sizeOf<T>(): int {}\n/// Tests a public field name. Runtime names require @Reflect.\npublic static method hasField<T>(name: string): bool {}\n/// Reads a public scalar on an @Reflect type or returns fallback on a missing or incompatible field.\npublic static method get<T, U>(value: T, name: string, fallback: U): U {}\n}", "")
         Library.register(modules, "moilang.library.io.Console", "moilang.library.io.Console", "5Console ", "/// Reads standard input and writes standard output.\nclass Console {\n/// Reads one line from standard input. Removes LF or CRLF and preserves spaces.\n/// @return The line, or an empty string for a blank line or end of input.\n/// @example let name = Console.readln()\npublic static method readln(): string {}\n/// Writes text without a trailing newline.\n/// @param text Text to write.\npublic static method print(text: string): void {}\n/// Writes text followed by a newline.\n/// @param text Text to write.\npublic static method println(text: string): void {}\n/// Writes text followed by a newline. Alias of println.\n/// @param text Text to write.\npublic static method printline(text: string): void {}\n}", "")
-        Library.register(modules, "moilang.library.runtime.Runtime", "moilang.library.runtime.Runtime", "5Runtime ", "/// Provides process, environment and file access.\nclass Runtime {\n/// Returns the number of command-line arguments.\npublic static method argumentCount(): int {}\n/// Reads a command-line argument.\n/// @param index Argument index or name.\npublic static method argument(index: int): string {}\n/// Reads an environment variable by name.\npublic static method environment(name: string): string {}\n/// Reads a file as text.\npublic static method readText(path: string): string {}\n/// Writes text to a file and reports success.\npublic static method writeText(path: string, text: string): bool {}\n/// Checks whether a file exists.\npublic static method fileExists(path: string): bool {}\n}", "")
     }
 
     // Each compact entry is a one-digit Symbol kind followed by a name.
@@ -35,8 +47,17 @@ class Library {
         modules.push(entry)
     }
 
+    public static method visible(origin: FileFacts, owner: FileFacts, symbol: Symbol): bool {
+        if symbol.isPrivate { return false }
+        if symbol.projectLocal == false { return true }
+        if origin.projectRoot == "" && owner.projectRoot == "" {
+            return origin.sourceDirectory != "" && origin.sourceDirectory == owner.sourceDirectory && origin.packageName == owner.packageName
+        }
+        return origin.projectRoot == owner.projectRoot
+    }
+
     public static method internal(path: string): bool {
-        return path == "builtin" || lspStarts(path, "builtin.") || path == "mois.compiler" || lspStarts(path, "mois.compiler.")
+        return path == "builtin" || lspStarts(path, "builtin.")
     }
 
     public static method loadMembers(entry: Document): void {
@@ -201,12 +222,16 @@ func lspTypeHeaders(origin: FileFacts, other: FileFacts, documents: Document[], 
     var i = 0
     while i < other.symbols.len() {
         let symbol = lspSymbolAt(other.symbols, i)
-        if symbol.owner < 0 && symbol.isPrivate == false && (symbol.kind == lspSymbolId(LspSymbolKind.Function) || symbol.kind == lspSymbolId(LspSymbolKind.Class) || symbol.kind == lspSymbolId(LspSymbolKind.Struct) || symbol.kind == lspSymbolId(LspSymbolKind.Trait) || symbol.kind == lspSymbolId(LspSymbolKind.Interface)) {
+        if symbol.owner < 0 && Library.visible(origin, other, symbol) && (symbol.kind == 1 || symbol.kind == 5 || symbol.kind == 2 || symbol.kind == 6 || symbol.kind == 7 || symbol.kind == 8) {
             var j = 0
             while j < origin.uses.len() {
                 if origin.uses[j].name == symbol.name && origin.uses[j].targetKind == 0 {
-                    if symbol.kind != lspSymbolId(LspSymbolKind.Function) && DeepCompletion.preferred(origin, symbol.name, documents, []) != docIndex { break }
-                    if symbol.kind == lspSymbolId(LspSymbolKind.Function) {
+                    if symbol.kind != 1 && DeepCompletion.preferred(origin, symbol.name, documents, []) != docIndex { break }
+                    if symbol.kind == 7 {
+                        text = text + "\n" + lspPart(other.bytes, symbol.rangeStart, symbol.rangeEnd) + "\n"
+                        break
+                    }
+                    if symbol.kind == 1 {
                         if origin.packageName != other.packageName { break }
                         text = text + "\n" + symbol.detail + " {}\n"
                         break
@@ -216,7 +241,10 @@ func lspTypeHeaders(origin: FileFacts, other: FileFacts, documents: Document[], 
                     while k < other.symbols.len() {
                         if other.symbols[k].owner != i { k = k + 1; continue }
                         let member = lspSymbolAt(other.symbols, k)
-                        if member.isPrivate == false && member.kind == lspSymbolId(LspSymbolKind.Method) {
+                        if member.isPrivate && member.isConstructor {
+                            text = text + "private " + member.detail + " {}\n"
+                        }
+                        if member.isPrivate == false && member.kind == 4 {
                             var modifier = "public "
                             if member.isStatic { modifier = "public static " }
                             if symbol.kind == lspSymbolId(LspSymbolKind.Trait) || symbol.kind == lspSymbolId(LspSymbolKind.Interface) { text = text + member.detail + "\n" }
@@ -225,6 +253,9 @@ func lspTypeHeaders(origin: FileFacts, other: FileFacts, documents: Document[], 
                         if member.isPrivate == false && member.kind == lspSymbolId(LspSymbolKind.Field) && member.typeName != "" {
                             var fieldType = Completion.resultType(member.detail)
                             if fieldType == "" { fieldType = member.typeName }
+                            // Keep declaration defaults when constructing a sibling through its header.
+                            let equals = lspIndex(member.detail, "=")
+                            if equals >= 0 { fieldType = fieldType + " " + lspSlice(member.detail, equals, lspSize(member.detail)) }
                             text = text + "public var " + member.name + ": " + fieldType + "\n"
                         }
                         k = k + 1

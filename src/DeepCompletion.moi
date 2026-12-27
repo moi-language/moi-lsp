@@ -1,5 +1,15 @@
 package mois.lsp
 
+import mois.lsp.EditorKinds
+import mois.lsp.Access
+import mois.lsp.Completion
+import mois.lsp.Facts
+import mois.lsp.Library
+import mois.lsp.Query
+import mois.lsp.Receiver
+import mois.lsp.Server
+import mois.lsp.Strings
+
 class CompletionOwner {
     public var symbols: Symbol[] = []
     public var index: int = -1
@@ -74,6 +84,7 @@ class DeepCompletion {
             let isFunction = entry.facts.symbols[top].kind == lspSymbolId(LspSymbolKind.Function)
             if isFunction != functionOnly { continue }
             if Library.internal(entry.facts.packageName) { continue }
+            if library == false && Library.visible(facts, entry.facts, lspSymbolAt(entry.facts.symbols, top)) == false { continue }
             let rank = DeepCompletion.priority(facts, entry, name, library)
             if rank < bestRank { selected = candidate; bestRank = rank }
             else if rank == bestRank && rank < 5 { selected = -2 }

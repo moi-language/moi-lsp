@@ -1,5 +1,18 @@
 package mois.lsp
 
+import mois.lsp.EditorKinds
+import mois.lsp.Access
+import mois.lsp.Completion
+import mois.lsp.DeepCompletion
+import mois.lsp.Facts
+import mois.lsp.Lexer
+import mois.lsp.Library
+import mois.lsp.Moidoc
+import mois.lsp.Receiver
+import mois.lsp.Server
+import mois.lsp.Strings
+import mois.lsp.TextCodec
+
 class HoverInfo {
     public var found: bool = false
     public var markdown: string = ""
@@ -32,14 +45,6 @@ class Query {
     public var documents: Document[] = []
     public var modules: Document[] = []
 
-    private method byteReader(): SourceSpan {
-        let result = SourceSpan()
-        result.found = true
-        result.label = "func readBytes(path: string): int32[]"
-        result.doc = "Reads a file as an array of bytes.\n@param path File path to read."
-        return result
-    }
-
     // Resolve only visible declarations. An ambiguous import has no reliable documentation.
     private method imported(facts: FileFacts, use: IdentUse, args: string, calling: bool): SourceSpan {
         let declared = importedMember(facts, use, args, calling)
@@ -59,7 +64,6 @@ class Query {
         let angle = lspIndex(name, "<")
         if angle >= 0 { name = lspSlice(name, 0, angle) }
         if findTop(facts, name) >= 0 { return result }
-        if lspScopedCompiler() == false && use.receiver == "" && name == "readBytes" { return byteReader() }
         var selected = DeepCompletion.preferred(facts, name, documents, modules)
         let globalFunction = selected == -1 && use.receiver == ""
         if globalFunction { selected = DeepCompletion.preferredFunction(facts, name, documents, modules) }
@@ -95,7 +99,6 @@ class Query {
         if globalFunction { result.label = memberDetail("", "", symbol.detail, args) }
         else { result.label = memberDetail(entry.facts.symbols[owner].detail, instance, symbol.detail, args) }
         if symbol.isConstructor { result.label = name + args + lspSlice(result.label, lspIndex(result.label, "("), lspSize(result.label)) }
-        if entry.path == "moilang.library.runtime.Runtime" && use.name == "argument" { result.label = "Runtime.argument(index: int | string): string" }
         result.doc = symbol.doc
         result.found = true
         return result
@@ -216,6 +219,10 @@ class Query {
                 if use.targetKind == 1 { symbol = use.targetIndex }
                 if symbol >= 0 && facts.symbols[symbol].kind == lspSymbolId(LspSymbolKind.Class) {
                     let ctor = facts.constructorOf(symbol)
+                    if ctor >= 0 && facts.symbols[ctor].isPrivate && facts.enclosingOwner(offset) != symbol {
+                        index = index + 1
+                        continue
+                    }
                     if ctor >= 0 { symbol = ctor }
                 }
                 span.doc = ""
@@ -305,11 +312,6 @@ class Query {
                 }
                 addVisible(facts, prefix, request.start, items)
                 if typeContext(facts, offset, prefix) == false {
-                    if lspScopedCompiler() == false && hasItem(items, "readBytes") == false && score("readBytes", prefix) > 0 {
-                        let reader = byteReader()
-                        addWords("readBytes", prefix, 3, reader.label, items)
-                        items[items.len() - 1].doc = reader.doc
-                    }
                     request.infer(facts, line, character, request.start)
                     deep.search(facts, request, items, false, "", documents, modules)
                 }

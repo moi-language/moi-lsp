@@ -126,6 +126,104 @@ with open(os.path.join(root, "VERSION")) as version_file:
 caps = init.get("result", {}).get("capabilities", {})
 check("initialize", caps.get("hoverProvider") is True and caps.get("definitionProvider") is True)
 notify("initialized", {})
+import pathlib, tempfile
+with tempfile.TemporaryDirectory(dir=os.path.join(root, "build")) as workspace:
+    folder = pathlib.Path(workspace)
+    contract = folder / "Rate.mon"
+    frame = bytes.fromhex("4d4f4e01 0452617465 01 01 06666163746f72 010006 01 057363616c65 0101 01 03 001032")
+    contract.write_bytes(frame)
+    mon_uri = (folder / "Main.moi").as_uri()
+    mon_text = "package demo\nimport demo.Rate\nfunc main(): int {\n    let rate = Rate()\n    rate.\n}\n"
+    notify("textDocument/didOpen", {"textDocument": {"uri": mon_uri, "languageId": "moislang", "version": 1, "text": mon_text}})
+    def mon_items():
+        response = request("textDocument/completion", {"textDocument": {"uri": mon_uri}, "position": {"line": 4, "character": 9}})
+        return {item["label"]: item for item in response["result"]["items"]}
+    members = mon_items()
+    check("MON class completion", "factor" in members and "scale" in members)
+    contract.write_bytes(frame.replace(b"scale", b"times"))
+    notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": contract.as_uri(), "type": 2}]})
+    changed = mon_items()
+    check("MON contract refresh", "times" in changed and "scale" not in changed)
+    contract.write_bytes(frame[:-1])
+    notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": contract.as_uri(), "type": 2}]})
+    check("MON rejects truncated body", "times" not in mon_items())
+    contract.write_bytes(frame)
+    notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": contract.as_uri(), "type": 2}]})
+    check("MON repair", "scale" in mon_items())
+    compact = bytes.fromhex("4d4f4e01 4452617465 01 01 06666163746f72 06 02 057363616c65 81 03 001032 046563686f 81 01 00")
+    contract.write_bytes(compact)
+    notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": contract.as_uri(), "type": 2}]})
+    items = mon_items()
+    direct = items.get("echo", {}).get("detail", "")
+    checked = items.get("scale", {}).get("detail", "")
+    check("MON v1 direct signature", "int16" in direct and "int32" in direct and "Result" not in direct)
+    check("MON v1 checked signature", "Result" in checked and "MonError" in checked)
+    notify("textDocument/didClose", {"textDocument": {"uri": mon_uri}})
+    contract.unlink()
+    notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": contract.as_uri(), "type": 3}]})
+    # Produced by moil mon pack demo.Shop Item.moi Cart.moi -o Shop.mon
+    library = folder / "Shop.mon"
+    library.write_bytes(bytes.fromhex("""
+4d4f4e01000100014511e569b31b0964656d6f2e53686f70000204497465
+6d0000647061636b6167652085001b0d0a7075626c696320636c61737320
+80002606207b0a20202020830018137661722070726963653a20696e7433
+32203d20368800201a636f6e7374727563746f722829207b7d0a7d0a0443
+6172740000c58e006c05696d706f727486007d002e8000708a008280003c
+8e0082046974656d3a82009e003d8100070128299900850120208500c10d
+6d6574686f6420746f74616c286e8300c600298300080e207b2072657475
+726e20746869732e800067002e8100ee04202a206e208000cd
+    """))
+    cart_text = mon_text.replace("demo.Rate", "demo.Shop").replace("Rate()", "Cart()")
+    notify("textDocument/didOpen", {"textDocument": {"uri": mon_uri, "languageId": "moislang", "version": 1, "text": cart_text}})
+    cart = mon_items()
+    check("MON library class", "item" in cart and "total" in cart)
+    nested_call = cart_text.replace("rate.", "rate.item.")
+    notify("textDocument/didChange", {"textDocument": {"uri": mon_uri, "version": 2}, "contentChanges": [{"text": nested_call}]})
+    nested_items = request("textDocument/completion", {"textDocument": {"uri": mon_uri}, "position": {"line": 4, "character": 14}})
+    check("MON library nested field", "price" in [item["label"] for item in nested_items["result"]["items"]])
+    notify("textDocument/didClose", {"textDocument": {"uri": mon_uri}})
+    external = folder / "external.mon"
+    library.rename(external)
+    notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": library.as_uri(), "type": 3}]})
+    props = folder / "moislang.properties"
+    props.write_text("root.package=customer\nlibrary.paths=external.mon\n")
+    notify("textDocument/didOpen", {"textDocument": {"uri": mon_uri, "languageId": "moislang", "version": 3, "text": cart_text.replace("package demo", "package customer")}})
+    check("MON library.paths completion", "total" in mon_items())
+    notify("textDocument/didClose", {"textDocument": {"uri": mon_uri}})
+    props.unlink()
+    external.unlink()
+    notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": external.as_uri(), "type": 3}]})
+    # Compiler-emitted dictionary. Completion requires no cached MlBC or source.
+    import hashlib
+    dictionary = bytes.fromhex("""
+4d4f4e010003000133c27c5fed3564623237666565616539313338313365
+663664613436663037333265653936316666306665346464356133376364
+3934366638353434356165313666303361200964656d6f2e53686f700002
+044974656d00000000010000647061636b616765208500200d0a7075626c
+696320636c6173732080002b06207b0a2020202083001813766172207072
+6963653a20696e743332203d203688002017636f6e7374727563746f7228
+29207b7d0a7d0a044361727480006f03020000a98e007105696d706f7274
+860082002e8000758a00878000418e0087046974656d3a8200a3003d8100
+0701282999008a0120208500c60d6d6574686f6420746f74616c286e8300
+cb00298300088200b6
+    """)
+    pin = hashlib.sha256(dictionary).hexdigest()
+    (folder / "libs").mkdir()
+    (folder / "libs" / (pin + ".mon")).write_bytes(dictionary)
+    (folder / "libs" / "mon.lock").write_text(pin + "\n")
+    props.write_text("root.package=customer\n")
+    notify("textDocument/didOpen", {"textDocument": {"uri": mon_uri, "languageId": "moislang", "version": 4, "text": cart_text.replace("package demo", "package customer")}})
+    check("MON pinned dictionary without MlBC", "total" in mon_items())
+    notify("textDocument/didClose", {"textDocument": {"uri": mon_uri}})
+    props.unlink()
+    (folder / "contracts").mkdir()
+    nested = folder / "contracts" / "Rate.mon"
+    nested.write_bytes(frame)
+    nested_text = mon_text.replace("demo.Rate", "demo.contracts.Rate")
+    notify("textDocument/didOpen", {"textDocument": {"uri": mon_uri, "languageId": "moislang", "version": 2, "text": nested_text}})
+    check("MON nested completion", "scale" in mon_items())
+    notify("textDocument/didClose", {"textDocument": {"uri": mon_uri}})
+    notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": nested.as_uri(), "type": 3}]})
 notify("textDocument/didOpen", opened)
 len_pos = position(source, "p.len()")
 len_pos["character"] += 2
@@ -157,6 +255,11 @@ def change(version, text):
     })
     message = read_message()
     params = message.get("params", {})
+    # A provider change can also publish diagnostics for earlier buffers.
+    while message.get("method") == "textDocument/publishDiagnostics" and (
+            params.get("uri") != uri or params.get("version", -1) < version):
+        message = read_message()
+        params = message.get("params", {})
     check("diagnostics version %d" % version,
           message.get("method") == "textDocument/publishDiagnostics"
           and params.get("uri") == uri and params.get("version") == version)
@@ -301,60 +404,53 @@ func main(): int {
         return at("codeAction", position(text, name), range=span(text, name),
                   context={"diagnostics": []})
 
-    scoped_compiler = os.path.isfile(os.path.join(fixtures, "projects/optionContracts/optionContracts.test.moi"))
-    void = "void" if scoped_compiler else "unit"
-    map_name, prefix, fuzzy_name, family, other = (
-        ("LinearMap", "LinearM", "LnMp", "Lin", "LinkedMap") if scoped_compiler
-        else ("IntMap", "IntM", "InMp", "Int", "IntSet"))
-    map_type = map_name + ("<int, int>" if scoped_compiler else "")
-    path = "moilang.library.collections.map." + map_name
-    insert = "put(3, 1)" if scoped_compiler else "initialize(3)"
+    path = "moilang.library.collections.map.LinearMap"
     demo = """package demo
 func main(): int {
-    let table = IntMap()
-    table.initialize(3)
+    let table = LinearMap<int, int>()
+    table.put(3, 1)
     return table.count()
 }
 """
-    demo = demo.replace("IntMap", map_type).replace("initialize(3)", insert)
     change(10, demo)
-    options = complete_after(demo, prefix)
-    item = options.get(map_name, {})
+    options = complete_after(demo, "LinearM")
+    item = options.get("LinearMap", {})
     edits = item.get("additionalTextEdits", [])
     check("library class auto-import", item.get("kind") == 7 and len(edits) == 1 and
           edits[0]["newText"].strip() == "import " + path)
-    actions = fixes(demo, map_name)
+    actions = fixes(demo, "LinearMap")
     check("library quick fix", len(actions) == 1 and actions[0]["edit"]["changes"][uri] == edits)
     imported = demo.replace("package demo", "package demo\nimport " + path)
     errors = change(11, imported)
     check("imported library diagnostics", not errors)
-    check("library member", insert.split("(")[0] in complete_after(imported, "table." + insert[:2]))
-    check("hide private methods", ("find" if scoped_compiler else "bucketIndex") not in complete_after(imported, "table."))
-    check("no duplicate import", not fixes(imported, map_type + "()") and
-          "additionalTextEdits" not in complete_after(imported, "let table = " + prefix)[map_name])
+    check("library member", "put" in complete_after(imported, "table.pu"))
+    check("hide private methods", "find" not in complete_after(imported, "table."))
+    check("no duplicate import", not fixes(imported, "LinearMap<int, int>()") and
+          "additionalTextEdits" not in complete_after(imported, "let table = LinearM")["LinearMap"])
     partial = "package demo\nimport moilang.library.collections.\n"
     change(12, partial)
     result = complete_after(partial, "collections.")
     check("import path", result.get(path, {}).get("textEdit") == {
         "range": span(partial, "moilang.library.collections."), "newText": path})
-    builtin = "package demo\nimport moilang.library.runtime.Runtime\nfunc main(): int { return Runtime.argumentCount() }\n"
+    builtin = "package demo\nimport moilang.library.runtime.process.ProcessArguments\nfunc main(): int { return ProcessArguments.count() }\n"
     change(13, builtin)
-    runtime = complete_after(builtin, "Runtime.")
-    check("runtime intrinsic", "argumentCount" in runtime and "additionalTextEdits" not in runtime["argumentCount"])
-    change(14, "package demo\n// IntM")
-    check("skip comments", not complete_after("package demo\n// IntM", "IntM"))
-    missing = imported.replace("table." + insert, "table.unknown(3)")
+    runtime = complete_after(builtin, "ProcessArguments.")
+    check("process arguments", "count" in runtime and "additionalTextEdits" not in runtime["count"])
+    change(14, "package demo\n// LinearM")
+    check("skip comments", not complete_after("package demo\n// LinearM", "LinearM"))
+    missing = imported.replace("table.put", "table.unknown")
     errors = change(15, missing)
     check("unknown library member remains an error", len(errors) == 1 and
           errors[0]["range"] == span(missing, "unknown"))
     package_import = imported.replace(path, "moilang.library.collections.map")
     change(16, package_import)
-    check("package import covers type", not fixes(package_import, map_type + "()") and
-          "additionalTextEdits" not in complete_after(package_import, "let table = " + prefix)[map_name])
-    windows = "package demo\r\nimport moilang.library.runtime.Runtime // cli\r\nfunc main(): int { return Reg }\r\n"
+    check("package import covers type", not fixes(package_import, "LinearMap<int, int>()") and
+          "additionalTextEdits" not in complete_after(package_import, "let table = LinearM")["LinearMap"])
+    windows = "package demo\r\nimport moilang.library.runtime.process.ProcessArguments // cli\r\nfunc main(): int { return Reg }\r\n"
     change(17, windows)
     regex_options = complete_after(windows, "return Reg")
-    for label in ("Regex", "RegexProgram"):
+    check("internal regex helper hidden", "RegexProgram" not in regex_options)
+    for label in ("Regex",):
         edits = regex_options[label].get("additionalTextEdits", [])
         check("source file import for " + label, len(edits) == 1 and
               edits[0]["newText"] == "import moilang.library.text.Regex\r\n" and
@@ -363,12 +459,11 @@ func main(): int {
     change(18, pointer)
     check("builtin type", complete_after(pointer, "SoloP")["SoloPointer"]["detail"] ==
           "moilang.library.memory.pointer.SoloPointer")
-    local_type = "package demo\nclass IntMap {}\nfunc main(): int { let t = IntMap() return 0 }\n"
-    local_type = local_type.replace("IntMap", map_name)
+    local_type = "package demo\nclass LinearMap {}\nfunc main(): int { let t = LinearMap() return 0 }\n"
     change(19, local_type)
-    check("local type wins", not fixes(local_type, map_name + "()") and
-          "additionalTextEdits" not in complete_after(local_type, "let t = " + prefix)[map_name])
-    # Opening a compiler source must not make it an import candidate.
+    check("local type wins", not fixes(local_type, "LinearMap()") and
+          "additionalTextEdits" not in complete_after(local_type, "let t = LinearM")["LinearMap"])
+    # Unmarked classes are project-local even in an open compiler source.
     internal = "file:///tmp/InternalTool.moi"
     notify("textDocument/didOpen", {"textDocument": {
         "uri": internal, "version": 1,
@@ -385,22 +480,24 @@ func main(): int {
     suggestion = complete_after(trait, "Reada")["Readable"]
     check("builtin trait", suggestion["kind"] == 8 and
           fixes(trait, "Readable")[0]["edit"]["changes"][uri] == suggestion["additionalTextEdits"])
-    for version, hidden in enumerate(("mois.compiler", "mois.compiler.analysis",
-                                      "mois.compiler.analysis.AnalysisApi"), 26):
-        api = "package demo\nimport " + hidden + "\nfunc main(): int { return 0 }\n"
+    notify("textDocument/didChange", {"textDocument": {"uri": internal, "version": 2},
+        "contentChanges": [{"text": "package mois.compiler.analysis\npublic class AnalysisApi { public method analyze(): int { return 0 } }\n"}]})
+    read_message()
+    consumer = "package demo\nfunc main(): int { return AnalysisApi() }\n"
+    change(26, consumer)
+    check("public compiler class import suggestion", "AnalysisApi" in complete_after(consumer, "return Analy")
+          and bool(fixes(consumer, "AnalysisApi")))
+    for version, path in enumerate(("mois.compiler", "mois.compiler.analysis",
+                                    "mois.compiler.analysis.AnalysisApi"), 27):
+        api = "package demo\nimport " + path + "\nfunc main(): int { return 0 }\n"
         errors = change(version, api)
-        check("reserved import " + hidden, len(errors) == 1 and errors[0]["code"] == 4028 and
-              errors[0]["range"] == span(api, hidden) and "moilang.library" in errors[0]["message"])
-    partial = "package demo\nimport mois.compiler.ana\n"
-    change(29, partial)
-    check("hide compiler package paths", not complete_after(partial, "compiler.ana"))
+        check("ordinary import " + path, not errors)
     use = api.replace("return 0", "let api = AnalysisApi()\n return api.analyze()")
     change(30, use)
-    check("hide internal methods", "analyze" not in complete_after(use, "api."))
-    fuzzy = "package demo\nfunc main(): int { return InMp }\n"
-    fuzzy = fuzzy.replace("InMp", fuzzy_name)
+    check("public compiler methods", "analyze" in complete_after(use, "api."))
+    fuzzy = "package demo\nfunc main(): int { return LnMp }\n"
     change(31, fuzzy)
-    check("abbreviated public import", map_name in complete_after(fuzzy, fuzzy_name))
+    check("abbreviated public import", "LinearMap" in complete_after(fuzzy, "LnMp"))
     call = "package demo\nfunc combine(): int { return 0 }\nfunc main(): int {\n    let count = 1\n    return co\n}\n"
     change(32, call)
     options = complete_after(call, "return co")
@@ -410,10 +507,10 @@ func main(): int {
     parens = call.replace("return co", "return co()")
     change(33, parens)
     check("preserve existing parentheses", "insertText" not in complete_after(parens, "return co")["combine"])
-    scoped = call.replace("package demo", "package demo\nimport " + path).replace("return co", "return " + family)
+    scoped = call.replace("package demo", "package demo\nimport " + path).replace("return co", "return Lin")
     change(34, scoped)
-    options = complete_after(scoped, "return " + family)
-    check("imported before new import", options[map_name]["sortText"] < options[other]["sortText"])
+    options = complete_after(scoped, "return Lin")
+    check("imported before new import", options["LinearMap"]["sortText"] < options["LinkedMap"]["sortText"])
     example = 'package com.aggitech\n\nfunc main() {\n    Console.printline("Olá!")\n}\n'
     errors = change(35, example)
     check("missing console import", len(errors) == 1 and errors[0]["code"] == 4025 and
@@ -426,18 +523,16 @@ func main(): int {
     check("console method auto-import", complete_after(example, "Console.")["printline"]["additionalTextEdits"] == edits)
     fixed = example.replace("\n\n", "\n" + edits[0]["newText"] + "\n")
     check("console import clears diagnostic", change(36, fixed) == [] and not fixes(fixed, "Console"))
-    missing_runtime = "package demo\nfunc main(): int { return Runtime.argumentCount() }\n"
+    missing_runtime = "package demo\nfunc main(): int { return ProcessArguments.count() }\n"
     errors = change(37, missing_runtime)
-    check("Runtime needs its own import", len(errors) == 1 and errors[0]["code"] == 4026 and
-          errors[0]["range"] == span(missing_runtime, "Runtime"))
-    type_name = "LocalDate" if scoped_compiler else map_name
-    type_path = "moilang.library.time.LocalDate" if scoped_compiler else path
-    annotation = "package demo\nfunc read(input: " + type_name + "): int { return 1 }\n"
+    check("ProcessArguments needs its own import", len(errors) == 1 and errors[0]["code"] == 3001 and
+          errors[0]["range"] == span(missing_runtime, "ProcessArguments"))
+    annotation = "package demo\nfunc read(input: LocalDate): int { return 1 }\n"
     errors = change(38, annotation)
     check("missing type import", len(errors) == 1 and errors[0]["code"] == 4027 and
-          errors[0]["range"] == span(annotation, type_name) and len(fixes(annotation, type_name)) == 1)
+          errors[0]["range"] == span(annotation, "LocalDate") and len(fixes(annotation, "LocalDate")) == 1)
     check("imported type annotation", not change(39, annotation.replace("package demo",
-          "package demo\nimport " + type_path)))
+          "package demo\nimport moilang.library.time.LocalDate")))
 
     model = "package com.aggitech.model\n\nclass User {\n    int id\n}"
     errors = change(40, model)
@@ -523,7 +618,7 @@ class User {
 }
 """
     check("this in instance method", not change(51, receiver.replace("new(id: int)", "new(id: int64)")))
-    setter = receiver.replace("new(id: int)", "setId(value: int64): " + void).replace("this.id = id;", "id = value")
+    setter = receiver.replace("new(id: int)", "setId(value: int64): void").replace("this.id = id;", "id = value")
     check("implicit field assignment", not change(52, setter))
     positional = "package demo\nclass User { id: int64 }\nfunc main(): int { let user = User(42) return 0 }\n"
     check("positional class constructor", not change(53, positional))
@@ -540,11 +635,11 @@ class User {
     check("constructor signature", sig["label"] == "User(id: int64)")
     errors = change(56, ctor.replace("User(42)", "User()"))
     check("constructor arity", any(d["code"] == 4006 and "expects 1 argument" in d["message"] for d in errors))
-    args = 'package demo\nimport moilang.library.runtime.Runtime\nfunc main(): int { let t = Runtime.argument("type") return 0 }\n'
+    args = 'package demo\nimport moilang.library.runtime.process.ProcessArguments\nfunc main(): int { let t = ProcessArguments.named("type") return 0 }\n'
     check("named argument", not change(57, args))
     errors = change(58, args.replace('"type"', 'true'))
-    check("invalid runtime key", any(d["code"] == 4029 and "string key" in d["message"] for d in errors))
-    empty = "package com.aggitech.model\n\nclass User {\n   id: int64\n\n   public constructor() {\n\n   }\n}\n"
+    check("invalid runtime key", any(d["code"] == 4007 for d in errors))
+    empty = "package com.aggitech.model\n\nclass User {\n   id: int64 = 0\n\n   public constructor() {\n\n   }\n}\n"
     partial = empty.replace("constructor() {", "constructor")
     errors = change(59, partial)
     check("incomplete constructor is not a field", any("parameter list" in d["message"] for d in errors)
@@ -717,17 +812,17 @@ func main(): int {
     check("deep lexical tie break", [k for k in labels if k.endswith(".name")] ==
           ["item004.name", "item005.name", "item006.name"])
     runtime_source = """package com.aggitech
-import moilang.library.runtime.Runtime
+import moilang.library.runtime.process.ProcessArguments
 import moilang.library.io.Console
 
 func main() {
-    let argType = Runtime.argument("type")
+    let argType = ProcessArguments.named("type")
     argType.
 
     Console.printline(argType)
 }
 """
-    for version, target in [(91, "argType."), (92, 'Runtime.argument("type").')]:
+    for version, target in [(91, "argType."), (92, 'ProcessArguments.named("type").')]:
         text = runtime_source if version == 91 else runtime_source.replace(')\n    argType.', ').')
         errors = change(version, text)
         check("no lowering error for " + target, not any(d["code"] == 3001 for d in errors))
@@ -797,7 +892,7 @@ import moilang.library.collections.map.Map""").replace("    let result", """    
     change(106, eof)
     check("chain in unfinished block", "name" in complete_after(eof, "identity(box).get()."))
     console = """package com.aggitech
-import moilang.library.runtime.Runtime
+import moilang.library.runtime.process.ProcessArguments
 import moilang.library.io.Console
 
 func main() {
@@ -912,16 +1007,13 @@ func main(): int {
     partial = input_source.replace("Console.println(name)", "name.")
     change(116, partial)
     check("readln inferred string", "textBytes" in complete_after(partial, "name."))
-    binary = input_source.replace("Console.readln()", 'readBytes("input.txt")').replace("Console.println(name)", "name.")
+    binary = input_source.replace("moilang.library.io.Console", "moilang.library.runtime.files.Files")
+    binary = binary.replace("Console.readln()", 'Files.readBytes("input.txt")').replace("Console.println(name)", "name.")
     change(117, binary)
-    if scoped_compiler:
-        check("private file primitive hidden", "readBytes" not in complete_after(binary, "readB"))
-    else:
-        check("camelCase builtin completion", "readBytes" in complete_after(binary, "readB"))
-        check("byte array completion", "len" in complete_after(binary, "name."))
-        byte_sig = at("signatureHelp", span(binary, "readBytes(")["end"])["signatures"][0]
-        check("readBytes documentation", "file" in byte_sig["documentation"]["value"] and
-              "path" in byte_sig["parameters"][0]["documentation"]["value"])
+    check("runtime byte reader completion", "readBytes" in complete_after(binary, "Files.readB"))
+    check("byte array completion", "len" in complete_after(binary, "name."))
+    byte_sig = at("signatureHelp", span(binary, "readBytes(")["end"])["signatures"][0]
+    check("readBytes signature", "readBytes(path: string): int32[]" in byte_sig["label"])
     if os.path.isfile(os.path.join(fixtures, "projects/meta/Main.moi")):
         meta = """package example
 import moilang.library.meta.MetaRecord
@@ -943,7 +1035,7 @@ func main(): int {
               complete_after(meta, "MoiSource.")["emitStruct"]["documentation"]["value"])
     for v, (old, new) in enumerate([
             ("builtin.io.console", "moilang.library.io.Console"),
-            ("builtin.runtime", "moilang.library.runtime.Runtime"),
+            ("builtin.runtime", "moilang.library.runtime.process.ProcessArguments"),
             ("builtin.memory.pointer.SoloPointer", "moilang.library.memory.pointer.SoloPointer")], 119):
         legacy = "package demo\nimport " + old + "\nfunc main(): int { return 0 }\n"
         errors = change(v, legacy)
@@ -955,7 +1047,7 @@ func main(): int {
     paths = "package demo\nimport moilang.library.\n"
     change(122, paths)
     suggestions = complete_after(paths, "import moilang.library.")
-    check("standard class paths", {"moilang.library.io.Console", "moilang.library.runtime.Runtime",
+    check("standard class paths", {"moilang.library.io.Console", "moilang.library.runtime.process.ProcessArguments",
           "moilang.library.memory.pointer.SoloPointer"} <= suggestions.keys())
     if os.path.isfile(os.path.join(fixtures, "projects/flow/Main.moi")):
         reflection = """package demo
@@ -976,13 +1068,12 @@ func main(): int {
 import moilang.library.flow.Flow
 func main(): int {
     let data = Flow.from([1,2]).limit(1)
-    return data.sum()
+    return data.count()
 }
 """
-        if scoped_compiler: flow = flow.replace("data.sum()", "data.count()")
         check("flow analysis", not change(124, flow))
         options = complete_after(flow, "data.")
-        check("flow operations", {"filter", "map", "count" if scoped_compiler else "sum", "parallelForEach"} <= options.keys() and "branch" not in options)
+        check("flow operations", {"filter", "map", "count", "parallelForEach"} <= options.keys() and "branch" not in options)
         check("parallel documentation", "isolated chunks" in options["parallelForEach"]["documentation"]["value"])
         runtime_query = reflection.replace("let names = Reflection.fieldsOf<Entry>()",
                                            'let key = "name"\n    let names = Reflection.hasField<Entry>(key)').replace("return names.len()", "return 0")
@@ -993,11 +1084,10 @@ import moilang.library.flow.Flow
 import moilang.library.collections.array.Array
 func main(): int {
     let source = Array<int>()
-    let list = Flow.fromList(source).distinct().sorted().toList()
+    let list = Flow.fromList(source).distinct().sorted((a, b) -> a < b).toList()
     return list.count()
 }
 """
-        if scoped_compiler: collected = collected.replace(".sorted()", ".sorted((a, b) -> a < b)")
         check("Flow collection analysis", not change(127, collected))
         check("Flow sources", {"fromList", "fromQueue", "fromSet", "fromValues"} <=
               complete_after(collected, "Flow.").keys())
@@ -1014,7 +1104,7 @@ public method forEach(sink: IntConsumer): int {}
         check("Flow lambda analysis", not change(130, mapped))
         check("collection flow extension", "flow" in complete_after(mapped, "source."))
         check("chained flow extension", "map" in complete_after(mapped, "source.flow()."))
-        strings = mapped.replace("Array<int>", "Array<string>").replace("x * 2", 'x + "!"').replace(".sorted()", "").replace(".sorted((a, b) -> a < b)", "")
+        strings = mapped.replace("Array<int>", "Array<string>").replace("x * 2", 'x + "!"').replace(".sorted((a, b) -> a < b)", "")
         check("string pipeline analysis", not change(131, strings))
         check("generic string flow", "Flow<string>" in complete_after(strings, "source.")["flow"]["detail"])
         ops = complete_after(strings, "source.flow().")
@@ -1044,7 +1134,7 @@ class Entry {
     public var title: string = "Ana"
     private var secret: int = 0
     public method label(suffix: string): string { return title + suffix }
-    public method clear(): """ + void + """ {}
+    public method clear(): void {}
 }
 func main(): int {
     let entry = Entry()
@@ -1062,7 +1152,7 @@ func main(): int {
         check("bound property detail", complete_after(refs, "entry::")["title"]["detail"] == "Property0<string>")
         check("reference methods", "get" in complete_after(refs, "key."))
         check("private reference diagnostic", any(d["code"] == 4038 for d in change(135, refs.replace("Entry::title", "Entry::secret"))))
-        check("string tasks", "parallelForEach" in ops and ("forEachAsync" in ops) == (not scoped_compiler))
+        check("string tasks", "parallelForEach" in ops and "forEachAsync" not in ops)
     # Source imports include the declared package and the .moi file stem.
     user_uri = "file:///tmp/models/User.moi"
     notify("textDocument/didOpen", {"textDocument": {
@@ -1070,7 +1160,7 @@ func main(): int {
         "text": "package com.aggitech.model\npublic class User { public var id: string }\n",
     }})
     read_message()
-    user_consumer = "package com.aggitech.service\nfunc main(): int { let user = User(); return 0 }\n"
+    user_consumer = "package com.aggitech.service\nfunc main(): int { let user = User(\"id\"); return 0 }\n"
     change(136, user_consumer)
     user_completion = complete_after(user_consumer, "User")['User']
     user_edits = user_completion.get("additionalTextEdits", [])
@@ -1123,17 +1213,17 @@ func main(): int {
         edit, = actions[0]["edit"]["changes"][uri]
         point = position(car, "}")
         check("insert inside class", edit["range"] == {"start": point, "end": point}
-              and "public override method beep(): " + void + " {" in edit["newText"])
+              and "public override method beep(): void {" in edit["newText"])
         implemented = car.replace("}", edit["newText"] + "}")
         check("applied implementation clears diagnostic", not change(2, implemented))
         check("no repeat implementation", not fixes(implemented, "Automobile"))
-    wrong = car.replace("{}", "{ public override method beep(value: int): " + void + " {} }")
+    wrong = car.replace("{}", "{ public override method beep(value: int): void {} }")
     change(3, wrong)
     check("avoid duplicate incompatible method", not fixes(wrong, "Automobile"))
     for version, keyword in enumerate(("implements", "extends"), 4):
         check("reject " + keyword, any(d["code"] == 4036 for d in change(version, car.replace(":", keyword))))
-    local = ("package cars\r\ninterface Alarm { method ring(times: int, loud: bool): " + void + "; }\r\n"
-             "class Clock : Alarm {\r\n    public method stop(): " + void + " {}\r\n}\r\n")
+    local = ("package cars\r\ninterface Alarm { method ring(times: int, loud: bool): void; }\r\n"
+             "class Clock : Alarm {\r\n    public method stop(): void {}\r\n}\r\n")
     errors = change(6, local)
     caret = position(local, "Alarm {\r")
     caret["character"] += 2
@@ -1142,13 +1232,13 @@ func main(): int {
     check("local contract at caret", len(actions) == 1)
     if actions:
         edit, = actions[0]["edit"]["changes"][uri]
-        check("copy parameters and CRLF", "public override method ring(times: int, loud: bool): " + void + " {" in edit["newText"]
+        check("copy parameters and CRLF", "public override method ring(times: int, loud: bool): void {" in edit["newText"]
               and "\n" not in edit["newText"].replace("\r\n", ""))
         check("preserve existing class members", edit["range"]["start"] == {"line": 4, "character": 0}
               and not change(7, local[:-3] + edit["newText"] + local[-3:]))
     generic = ("package cars\nclass Box<T> { public var item: T }\n"
-               "interface Reader { method get(x: Box<int>): " + void + "; }\n"
-               "class Test : Reader {\n\tpublic method stop(): " + void + " {}\n}\n")
+               "interface Reader { method get(x: Box<int>): void; }\n"
+               "class Test : Reader {\n\tpublic method stop(): void {}\n}\n")
     errors = change(8, generic)
     actions = at("codeAction", errors[0]["range"]["start"], range=errors[0]["range"],
                  context={"diagnostics": errors})
@@ -1156,7 +1246,7 @@ func main(): int {
     if actions:
         edit, = actions[0]["edit"]["changes"][uri]
         check("preserve generic argument and tab indentation",
-              edit["newText"].startswith("\tpublic override method get(x: Box<int>): " + void + " {\n\t\t")
+              edit["newText"].startswith("\tpublic override method get(x: Box<int>): void {\n\t\t")
               and not change(9, generic[:-2] + edit["newText"] + generic[-2:]))
     model = """package cars
 import moilang.library.collections.array.Array
@@ -1211,18 +1301,122 @@ func main(): int {
     errors = change(14, readonly)
     check("read-only List rejects add", len(errors) == 1 and errors[0]["code"] == 3001
           and errors[0]["range"] == span(readonly, "add"))
-    if scoped_compiler:
-        generic_input = annotation.replace(type_name, map_type)
-        errors = change(15, generic_input)
-        check("missing generic type import", errors and errors[0]["code"] == 4027
-              and errors[0]["range"] == span(generic_input, map_name))
-        actions = fixes(generic_input, map_name)
-        check("generic import fix", len(actions) == 1)
-        if actions:
-            edit, = actions[0]["edit"]["changes"][uri]
-            check("generic import path", edit["newText"].strip() == "import moilang.library.collections.map.LinearMap")
-            fixed = generic_input.replace("package demo\n", "package demo\n" + edit["newText"])
-            check("generic import clears diagnostics", change(16, fixed) == [])
+    uri = other_uri
+    mixed = ("package demo\nimport mois . compiler . analysis . AnalysisApi\n"
+             "import builtin.runtime\nfunc main(): int { return 0 }\n")
+    errors = change(138, mixed)
+    check("compiler import preserves unrelated import diagnostics",
+          [e["code"] for e in errors] == [4033] and errors[0]["range"] == span(mixed, "builtin.runtime"))
+    retired = "func clear(): unit {}\n"
+    errors = change(139, retired)
+    check("reject retired unit return type", len(errors) == 1 and errors[0]["code"] == 4027
+          and errors[0]["range"] == span(retired, "unit") and "void" in errors[0]["message"])
+    check("replace unit with void", any(edit == {"range": span(retired, "unit"), "newText": "void"}
+          for action in fixes(retired, "unit") for edit in action["edit"]["changes"][uri]))
+    valid = retired.replace("unit", "void") + "class Buffer { public method reset(): void {} }\n"
+    check("accept void functions and methods", not change(140, valid))
+    types = complete_after(valid, "clear(): ")
+    check("offer only void for empty returns", "void" in types and "unit" not in types)
+    address = (Path(fixtures).parent / "library/net/address/IpAddress.moi").read_text()
+    check("IP address octets and unsigned bounds", not change(141, address))
+    members = complete_after(address, "octets = bytes.")
+    check("ByteBuffer octets retain their element type",
+          "octets" in members and members["octets"]["detail"].endswith("uint8[]"))
+    broken_address = address.replace("bytes.octets()", "bytes.missingOctets()")
+    errors = change(142, broken_address)
+    check("unknown byte buffer method remains an error", any(e["code"] == 3001 and
+          e["range"] == span(broken_address, "missingOctets") for e in errors))
+    probe = """package demo
+import moilang.library.core.Option
+class Record { public var number: Option<int> }
+func f(): void { let record = Record() }
+"""
+    check("optional property starts empty", not change(143, probe))
+    probe = """package demo
+import moilang.library.core.Result
+import moilang.library.core.Success
+import moilang.library.core.Failure
+import moilang.library.core.Error
+enum Outcome { Accepted, Rejected }
+func f(result: Result<Outcome, Error>): void {
+    result.ifError(() -> {})
+    result.ifSuccess((s) -> {
+        let code = match s { Outcome.Accepted -> 42, Outcome.Rejected -> 0 }
+    })
+}
+"""
+    if "method ifSuccess(" in (Path(fixtures).parent / "library/core/Result.moi").read_text():
+        check("match enum in a successful result", not change(144, probe))
+        missing = "class Required { var value: int public constructor() {} }"
+        errors = change(145, missing)
+        check("missing constructor write", any(e["code"] == 4055 and e["range"] == span(missing, "value") for e in errors))
+        if "enum Success<T>" in (Path(fixtures).parent / "library/core/Success.moi").read_text():
+            example = """import moilang.library.core.Result
+import moilang.library.core.Error
+func read(): int {
+    let ok: Result<int, Error> = Result.Success(42)
+    return match ok { Result.Success(number) -> number, Result.Failure(_) -> 0 }
+}
+"""
+            check("generic success variant", not change(146, example))
+            direct = "import moilang.library.net.address.Port\nfunc bad(): Port { return Port(42) }"
+            check("private imported constructor", any(e["code"] == 4023 for e in change(147, direct)))
+            wrong = example.replace("Result.Success(42)", 'Result.Success("bad")')
+            check("generic variant rejects incompatible payload", any(e["code"] == 4007 for e in change(148, wrong)))
+            callbacks = """import moilang.library.core.Result
+import moilang.library.core.Success
+import moilang.library.core.Error
+func recover(result: Result<int, Error>): Result<int, Error> {
+    return result.ifFailure((e) -> Success<int>(42))
+}
+"""
+            check("generic variant callback", not change(149, callbacks))
+
+    # The same class visibility applies to every namespace, even for an
+    # unused import and when the provider is opened after its consumer.
+    for pkg in ("mois.compiler.tools", "sample.tools"):
+        provider = (Path(root) / "src" / pkg / "Worker.moi").as_uri()
+        uri = "file:///tmp/client/" + pkg + "/Consumer.moi"
+        path = pkg + ".Worker"
+        sample = f"package {pkg}\nimport {path}\nfunc main(): int {{ return 0 }}\n"
+        notify("textDocument/didOpen", {"textDocument": {"uri": uri, "version": 1, "text": sample}})
+        check("unknown owner has no namespace ban " + pkg, not read_message()["params"]["diagnostics"])
+        worker = f"package {pkg}\nclass Worker {{ public method run(): int {{ return 1 }} }}\n"
+        notify("textDocument/didOpen", {"textDocument": {"uri": provider, "version": 1, "text": worker}})
+        read_message()
+        def refreshed():
+            message = read_message()["params"]
+            check("refresh importer " + pkg, message["uri"] == uri)
+            return message["diagnostics"]
+        errors = refreshed()
+        check("hidden named import " + pkg, len(errors) == 1 and errors[0]["code"] == 6009
+              and errors[0]["range"] == span(sample, path))
+        check("no foreign definition " + pkg, at("definition", position(sample, "Worker")) is None)
+        for version, modifier in enumerate(("public ", "private ", "public ", ""), 2):
+            notify("textDocument/didChange", {"textDocument": {"uri": provider, "version": version},
+                "contentChanges": [{"text": worker.replace("class Worker", modifier + "class Worker")}]})
+            read_message()
+            errors = refreshed()
+            check("access " + modifier + pkg, [e["code"] for e in errors] ==
+                  ([] if modifier == "public " else [6009]))
+        local = (Path(root) / "src" / pkg / "Local.moi").as_uri()
+        notify("textDocument/didOpen", {"textDocument": {"uri": local, "version": 1,
+            "text": sample.replace("package " + pkg, "package local").replace("return 0", "return Worker().run()")}})
+        check("project-local class across packages " + pkg, not read_message()["params"]["diagnostics"])
+        notify("textDocument/didChange", {"textDocument": {"uri": provider, "version": 6},
+            "contentChanges": [{"text": worker.replace("class Worker", "private class Worker")}]})
+        read_message()
+        local_errors = read_message()["params"]
+        check("private class stays in its file " + pkg, local_errors["uri"] == local and
+              any(e["code"] == 6009 for e in local_errors["diagnostics"]))
+        package_use = sample.replace("import " + path, "import " + pkg).replace("return 0", "return Worker().run()")
+        errors = change(2, package_use)
+        check("package import hides private class " + pkg, bool(errors) and
+              all(e["code"] not in (4028, 6009) for e in errors) and
+              "Worker" not in complete_after(package_use, "return Wor"))
+        for closed in (local, uri, provider):
+            notify("textDocument/didClose", {"textDocument": {"uri": closed}})
+            read_message()
     uri = other_uri
 
 shutdown = request("shutdown", None)

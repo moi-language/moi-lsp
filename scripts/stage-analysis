@@ -1,0 +1,57 @@
+#!/bin/sh
+# Expose the compiler's analysis packages as private, file-importable modules.
+# The Darwin preview cannot enumerate package directories. Package imports
+# select all declarations, so keep each package together in its own file.
+set -eu
+out=$2
+cd "$1/bootstrap/src"
+module() {
+    name=$1
+    shift
+    {
+        echo 'package mois.lsp'
+        sed -n '/^import /p' "$@" | sed '
+            /^import moilang\.library\.runtime\.Runtime$/d
+            s/^import mois\.compiler\.analysis\.result.*/import mois.lsp.AnalysisResult/
+            s/^import mois\.compiler\.\([^.]*\).*/import mois.lsp.Analyzer_\1/
+        ' | LC_ALL=C sort -u
+        for source do
+            # Backport the removal of phase 44 from the pinned preview.
+            # Keep the independent retired-builtin diagnostic (phase 49).
+            sed '
+                /^package /d
+                /^import /d
+                /if retired || second < token && isWord(/,/if retired { cx.error_phase = 49 }/ {
+                    s/if retired || second < token && isWord(.*$/if retired {/
+                    /cx.error_phase = 44$/d
+                    s/if retired { cx.error_phase = 49 }/cx.error_phase = 49/
+                }
+                /if cx.error_phase == 44 { code = 4028 }/d
+                /if code == 4028 { return "mois.compiler is internal/d
+                /if cx.error_phase == 44 { Console.print("error\[MOISL4028\]/d
+            ' "$source"
+            echo
+        done
+    } > "$out/$name.moi"
+}
+module AnalysisApi analysis/AnalysisApi.moi
+module SourceHeader project/SourceHeader.moi project/MonArchive.moi
+module MonSource project/MonSource.moi
+module AnalysisResult analysis/result/*.moi
+# Only the native text helpers are needed from the VM and host packages.
+module Analyzer_vm vm/VmText.moi
+{
+    echo 'package mois.lsp'
+    sed -n '/^public func invalidUtf8/,$p' runtime/Runtime.moi
+} > "$out/Analyzer_runtime.moi"
+for dir in */; do
+    case "$dir" in analysis/|runtime/|vm/) continue;; esac
+    set -- "$dir"*.moi
+    [ -f "$1" ] || continue
+    module "Analyzer_${dir%/}" "$@"
+done
+# Fail closed if a different preview reintroduces the obsolete diagnostic.
+if grep -nE 'mois\.compiler is internal|code = 4028|error_phase = 44$' "$out"/Analyzer_*.moi "$out"/AnalysisResult.moi; then
+    echo "Unsupported compiler preview with obsolete import restrictions" >&2
+    exit 1
+fi

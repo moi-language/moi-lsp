@@ -10,7 +10,9 @@ export PATH="$work/bin:$PATH"
 mkdir -p "$work/bin" "$work/server/scripts" "$MOIL_SOURCE/bootstrap/runtime" \
     "$MOIL_SOURCE/bootstrap/src/pipeline" "$MOIL_SOURCE/bootstrap/library"
 cp scripts/platform scripts/build-server scripts/version scripts/library-index.awk "$work/server/scripts/"
-cp -R src runtime VERSION "$work/server/"
+cp -R src runtime VERSION moislang.properties "$work/server/"
+printf '%s\n' '#!/bin/sh' 'test -d "$2"' > "$work/server/scripts/stage-analysis"
+chmod +x "$work/server/scripts/stage-analysis"
 cd "$work/server"
 echo 'let text = Host.readFile(path)' > "$MOIL_SOURCE/bootstrap/runtime/Host.moi"
 echo bootstrap/runtime/Host.moi > "$MOIL_SOURCE/bootstrap/runtime-modules.list"
@@ -24,14 +26,15 @@ EOF
 cat > "$MOIL" <<'EOF'
 #!/bin/sh
 set -eu
-test "$MOIS_NATIVE_SELF_BUILD" = 1
-case "$2" in
+test "$1 $2 $3 $5" = 'build mois.lsp.Main --emit-asm -o'
+case "$6" in
     */linux-aarch64.s) test "$4" = aarch64-unknown-linux-gnu ;;
     */linux-x86_64.s) test "$4" = x86_64-unknown-linux-gnu ;;
-    *) test "$*" = "server.moi server.s native${target:+ $target}" ;;
+    server.s) test "$4" = "${target:-aarch64-apple-darwin}" ;;
+    *) exit 1 ;;
 esac
 grep -q 'LspInput.isStream' bootstrap/runtime/Host.moi
-touch "$2"
+touch "$6"
 EOF
 cat > "$work/bin/as" <<'EOF'
 #!/bin/sh

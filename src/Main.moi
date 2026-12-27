@@ -1,20 +1,26 @@
 package mois.lsp
 
 import moilang.library.io.Console
-import moilang.library.runtime.Runtime
+import moilang.library.runtime.process.ProcessArguments
+import mois.lsp.CompilerAnalysis
+import mois.lsp.Completion
+import mois.lsp.Library
+import mois.lsp.Access
+import mois.lsp.Facts
+import mois.lsp.Json
+import mois.lsp.Query
+import mois.lsp.Server
+import mois.lsp.Strings
+import mois.lsp.TextCodec
+import mois.lsp.Transport
 
 func main(): int {
-    if Runtime.argumentCount() > 0 && Runtime.argument(0) == "--self-test" {
+    if ProcessArguments.count() > 0 && ProcessArguments.at(0) == "--self-test" {
         return selfTest()
     }
     let server = Server()
     server.serve()
     return server.exitCode
-}
-
-func analyzeText(text: string): FileFacts {
-    let server = Server()
-    return server.analyze(text)
 }
 
 func selfTest(): int {
@@ -53,16 +59,14 @@ func testLanguageSurface(): int {
     if span.found == false || span.start != 1 || lspContains(span.label, "int...") == false {
         return lspFail("variadic signature " + span.label + " parameter " + lspInt(span.start))
     }
-    if lspScopedCompiler() {
-        let editor = Server()
-        Library.load(editor.modules)
-        let sample = Document()
-        sample.uri = "file:///optional.moi"
-        sample.facts = editor.analyze("package demo\nimport moilang.library.core.Some\nimport moilang.library.core.None\nfunc pick(ok: bool): int? { if ok { return Some(42) } return None() }")
-        editor.analyzeDocument(sample)
-        if sample.facts.coreHeaderLength == 0 { return lspFail("optional headers") }
-        if sample.facts.diagnostics.len() != 0 { return lspFail("optional analysis " + sample.facts.diagnostics[0].message) }
-    }
+    let editor = Server()
+    Library.load(editor.modules)
+    let sample = Document()
+    sample.uri = "file:///optional.moi"
+    sample.facts = editor.analyze("package demo\nimport moilang.library.core.Some\nimport moilang.library.core.None\nfunc pick(ok: bool): int? { if ok { return Some(42) } return None() }")
+    editor.checkBuffer(sample)
+    if sample.facts.coreHeaders == "" { return lspFail("optional headers") }
+    if sample.facts.diagnostics.len() != 0 { return lspFail("optional analysis " + sample.facts.diagnostics[0].message) }
     return pass("language surface")
 }
 

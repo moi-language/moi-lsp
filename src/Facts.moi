@@ -1,5 +1,9 @@
 package mois.lsp
 
+import mois.lsp.EditorKinds
+import mois.lsp.Access
+import mois.lsp.Strings
+
 // Token kinds follow the compiler analysis contract: 1 identifier, 2 integer,
 // 3 string, 4 true, 5 false, 6 package, 7 import, 8 struct, 9 func, 10 public,
 // 11 let, 12 var, 13 return, 14 if, 15 else, 16 while, then the punctuation
@@ -36,6 +40,7 @@ class Symbol {
     public var implName: string = ""
     public var isConstructor: bool = false
     public var arity: int = -1
+    public var projectLocal: bool = false
     // Zero-based argument position. The compiled arity still counts one array.
     public var restIndex: int = -1
     public var isPrivate: bool = false
@@ -105,8 +110,10 @@ class ImportDecl {
 }
 
 public class FileFacts {
-    public var coreHeaderLength: int = 0
     public var analysisHeaders: string = ""
+    public var coreHeaders: string = ""
+    public var projectRoot: string = ""
+    public var sourceDirectory: string = ""
     public var analysisUri: string = ""
     public var receiverDot: int = -1
     public var receiverType: string = ""
@@ -131,8 +138,8 @@ public class FileFacts {
         receiverDot = -1
         receiverType = ""
         analysisUri = ""
-        coreHeaderLength = 0
         analysisHeaders = ""
+        coreHeaders = ""
         semanticResponse = ""
         unicodeOffsets = []
         unicodeSizes = []

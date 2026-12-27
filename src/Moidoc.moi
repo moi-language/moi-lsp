@@ -1,5 +1,13 @@
 package mois.lsp
 
+import mois.lsp.EditorKinds
+import mois.lsp.Access
+import mois.lsp.Facts
+import mois.lsp.Json
+import mois.lsp.Protocol
+import mois.lsp.Strings
+import mois.lsp.TextCodec
+
 // Moidoc uses the documentation spans emitted by the Moi lexer. A blank
 // parameter selects the complete document, otherwise only its @param entry.
 class Moidoc {

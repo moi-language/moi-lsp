@@ -1,7 +1,12 @@
 package mois.lsp
 
-import mois.compiler.analysis
-import mois.compiler.analysis.result
+import mois.lsp.EditorKinds
+import mois.lsp.AnalysisScope
+import mois.lsp.AnalysisResult
+import mois.lsp.Completion
+import mois.lsp.Facts
+import mois.lsp.Query
+import mois.lsp.Strings
 
 // Walk the actual tokens, so dots, commas and brackets inside literals or
 // nested calls do not change which expression owns the selector.
@@ -76,7 +81,7 @@ class Receiver {
         var source = before + "let " + name + " = " + expr + "\n" + after
         source = source + Receiver.closing(facts) + facts.analysisHeaders
         let result = AnalysisResult()
-        lspAnalyzeHeaders(facts, textBytes(source), result)
+        lspAnalyze(facts, textBytes(source), result)
         facts.receiverType = Receiver.localType(result.types, insert + 4)
         return facts.receiverType
     }

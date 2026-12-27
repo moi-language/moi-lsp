@@ -1,7 +1,13 @@
 package mois.lsp
 
-import mois.compiler.analysis
-import mois.compiler.analysis.result
+import mois.lsp.EditorKinds
+import mois.lsp.Access
+import mois.lsp.AnalysisScope
+import mois.lsp.AnalysisResult
+import mois.lsp.DiagnosticRanges
+import mois.lsp.Facts
+import mois.lsp.Receiver
+import mois.lsp.Strings
 
 // Join compiler and editor records by source span. The local binder also
 // retains members and incomplete constructs omitted by the frontend.
@@ -9,15 +15,14 @@ class CompilerAnalysis {
     public static method apply(facts: FileFacts, uri: string, headers: string): void {
         facts.analysisHeaders = headers
         facts.analysisUri = uri
-        let api = AnalysisApi()
         let result = AnalysisResult()
-        if headers == "" { api.analyzeAtPath(facts.bytes, uri, result) }
-        else { lspAnalyzeHeaders(facts, textBytes(facts.source + headers), result) }
+        if headers == "" { lspAnalyze(facts, facts.bytes, result) }
+        else { lspAnalyze(facts, textBytes(facts.source + headers), result) }
         // A parse error inside appended declarations may actually be an
         // unfinished construct in the buffer. Ask the parser at the real EOF.
         if headers != "" && CompilerAnalysis.syntaxBeyond(result, facts.bytes.len()) {
             let original = AnalysisResult()
-            api.analyzeAtPath(facts.bytes, uri, original)
+            lspAnalyze(facts, facts.bytes, original)
             if CompilerAnalysis.syntaxBeyond(original, -1) {
                 CompilerAnalysis.collect(facts, original, uri)
                 return
@@ -43,9 +48,8 @@ class CompilerAnalysis {
             if facts.tokens[i].kind == lspTokenId(LspTokenKind.Function) || facts.tokens[i].kind == lspTokenId(LspTokenKind.Method) { return false }
             i = i + 1
         }
-        let api = AnalysisApi()
         let probe = AnalysisResult()
-        api.analyzeAtPath(textBytes(facts.source + "\nfunc __moisAnalysis(): int { return 0 }\n"), uri, probe)
+        lspAnalyze(facts, textBytes(facts.source + "\nfunc __moisAnalysis(): int { return 0 }\n"), probe)
         return probe.diagnosticCodes.len() == 0
     }
 
@@ -108,9 +112,8 @@ class CompilerAnalysis {
                 if first >= 0 && (first == 0 || (facts.tokens[first - 1].kind != lspTokenId(LspTokenKind.Import) && facts.tokens[first - 1].kind != lspTokenId(LspTokenKind.Package))) {
                     let repaired = textBytes(facts.source + Receiver.closing(facts) + facts.analysisHeaders)
                     repaired[dot.start] = 32
-                    let api = AnalysisApi()
                     let result = AnalysisResult()
-                    lspAnalyzeHeaders(facts, repaired, result)
+                    lspAnalyze(facts, repaired, result)
                     CompilerAnalysis.bindTypes(facts, result.types)
                     // A plain inferred binding already gives the exact type
                     // of its entire RHS. Reuse it for the following request.
@@ -126,12 +129,20 @@ class CompilerAnalysis {
                     }
                     // A type qualifier alone (let x = Console.) need not
                     // be a legal value even after removing the dot.
-                    if result.diagnosticCodes.len() == 0 || bindingStart >= 0 {
+                    // Empty bodies in appended signature headers can report
+                    // missing returns. Only errors in the buffer affect recovery.
+                    var clean = true
+                    var diagnostic = 0
+                    while diagnostic < result.diagnosticStarts.len() {
+                        if result.diagnosticStarts[diagnostic] <= facts.bytes.len() { clean = false; break }
+                        diagnostic = diagnostic + 1
+                    }
+                    if clean || bindingStart >= 0 {
                         var j = 0
                         while j < facts.diagnostics.len() {
                             let d = lspDiagnosticAt(facts.diagnostics, j)
                             if d.code == 3001 && facts.lineIndex(d.start) == dot.line - 1 &&
-                                (result.diagnosticCodes.len() == 0 || (d.start == bindingStart && d.end == d.start)) {
+                                (clean || (d.start == bindingStart && d.end == d.start)) {
                                 d.code = 2001
                                 d.start = dot.end()
                                 d.end = d.start

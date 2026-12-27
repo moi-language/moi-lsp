@@ -1,5 +1,11 @@
 package mois.lsp
 
+import mois.lsp.EditorKinds
+import mois.lsp.Access
+import mois.lsp.Facts
+import mois.lsp.Moidoc
+import mois.lsp.Strings
+
 // One walk records declarations, scopes and identifier uses. A second step
 // resolves uses once every declaration in the file is known, so a method can
 // see a field declared below it. Resolution is lexical and file-local, which
@@ -73,14 +79,15 @@ class Binder {
         let name = tokenAt(index)
         index = index + 1
         index = skipAngles(index)
-        if typeKind == lspSymbolId(LspSymbolKind.Class) && kindAt(index) == lspTokenId(LspTokenKind.Colon) {
+        if (typeKind == 5 || typeKind == 7) && kindAt(index) == 23 {
             index = skipType(index + 1)
             while kindAt(index) == lspTokenId(LspTokenKind.Comma) { index = skipType(index + 1) }
         }
         let header = skipUntilBrace(index)
         index = header
         let symbol = addSymbol(typeKind, lspTokenText(facts, name), name.start, name.length, keyword.start, currentOwner())
-        symbol.isPrivate = modifier(at, lspTokenId(LspTokenKind.Private))
+        symbol.isPrivate = modifier(at, 61)
+        symbol.projectLocal = typeKind == 5 && modifier(at, 10) == false
         symbol.detail = detailUntil(keyword.start, index)
         symbol.doc = leadingDoc(keyword.start)
         if kindAt(index) != lspTokenId(LspTokenKind.OpenBrace) {
@@ -138,7 +145,10 @@ class Binder {
             symbol.detail = lspTokenText(facts, name)
             symbol.doc = leadingDoc(name.start)
             index = index + 1
-            if next == 17 { index = skipBalanced(index) }
+            if next == 17 {
+                index = skipBalanced(index)
+                symbol.detail = detailUntil(name.start, index)
+            }
             symbol.rangeEnd = tokenAt(index).start
             if kindAt(index) == lspTokenId(LspTokenKind.Comma) { index = index + 1 }
             return index
@@ -743,14 +753,11 @@ class Binder {
 
     private method skipType(at: int): int {
         var cursor = at
-        // A callback is a single parameter, even when it accepts several
-        // arguments. Its closing parenthesis does not end the outer routine.
-        while cursor < facts.tokens.len() && lspTokenText(facts, tokenAt(cursor)) == "func" {
-            cursor = cursor + 1
-            if lspTokenText(facts, tokenAt(cursor)) != "(" { return cursor }
+        if kindAt(cursor) == 9 && kindAt(cursor + 1) == 17 { cursor = cursor + 1 }
+        if kindAt(cursor) == 17 {
             cursor = skipBalanced(cursor)
-            if lspTokenText(facts, tokenAt(cursor)) != "->" { return cursor }
-            cursor = cursor + 1
+            if kindAt(cursor) == 62 || kindAt(cursor) == 23 { return skipType(cursor + 1) }
+            return cursor
         }
         var angle = 0
         var guard = 0

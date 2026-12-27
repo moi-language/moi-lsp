@@ -21,6 +21,11 @@ function emit() {
     closeType()
     if (!body) return
     if (!pkg) exit 1
+    # Compiler helpers participate in lowering but are never user imports.
+    if (pkg == "moilang.library.math.primitive" && (file == "Numeric64" || file == "NumericWide")) {
+        helpers[file] = body
+        return
+    }
     if (count % 30 == 0) {
         if (count) print "}"
         print "func lspLibraryPage" (++pages) "(modules: Document[]): void {"
@@ -30,6 +35,10 @@ function emit() {
     print "    Library.register(modules, \"" pkg "\", \"" path "\", \"" names "\", \"" body bindings "\", \"" deps "\")"
 }
 BEGIN {
+    if (ARGC == 1) {
+        while ((getline path < "/dev/stdin") > 0) ARGV[ARGC++] = path
+        if (ARGC == 1) exit 1
+    }
     kinds["func"] = 1
     kinds["struct"] = 2
     kinds["class"] = 5
@@ -57,6 +66,7 @@ block || /^[ \t]*\/\/[ \t]*@/ || /^[ \t]*\/\/\// || /^[ \t]*\/\*\*/ {
 /^import moilang[.]library[.]/ { deps = deps "/" $2 "/" }
 /^(public )?(class|struct|trait|interface|enum|func) / {
     closeType()
+    if ($1 == "class" && !(pkg == "moilang.library.math.primitive" && (file == "Numeric64" || file == "NumericWide"))) { owner = ""; next }
     sub(/^public /, "")
     enumLine = $0
     sub(/[ \t]*\{.*/, "")
@@ -96,9 +106,14 @@ block || /^[ \t]*\/\/[ \t]*@/ || /^[ \t]*\/\/\// || /^[ \t]*\/\*\*/ {
     }
     next
 }
-variants && /^[ \t]+[[:alpha:]_]/ {
+variants && /^    [[:alpha:]_][[:alnum:]_]*(\([^{}]*\))?,?[ \t]*(\/\/.*)?$/ {
     sub(/[ \t]*\/\/.*/, "")
     body = body doc quoted($0)
+    next
+}
+inType && /^[ \t]+private[ \t]+constructor[ \t]*\(/ {
+    sub(/[ \t]*\{.*/, "")
+    body = body quoted($0 " {}")
     next
 }
 inType && /^[ \t]+public[ \t]+((var|let)[ \t]+|[[:alnum:]_]+[ \t]*:)/ {
@@ -116,4 +131,6 @@ END {
     print "func lspLibraryIndex(modules: Document[]): void {"
     for (page = 1; page <= pages; page++) print "    lspLibraryPage" page "(modules)"
     print "}"
+    print "func lspNumeric64(): string { return \"" helpers["Numeric64"] "\" }"
+    print "func lspNumericWide(): string { return \"" helpers["NumericWide"] "\" }"
 }

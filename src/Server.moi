@@ -1,6 +1,30 @@
 package mois.lsp
 
-import moilang.library.runtime.Runtime
+import mois.lsp.EditorKinds
+import moilang.library.runtime.files.Files
+import mois.lsp.Access
+import mois.lsp.Binder
+import mois.lsp.CompilerAnalysis
+import mois.lsp.Completion
+import mois.lsp.DeepCompletion
+import mois.lsp.Facts
+import mois.lsp.Json
+import mois.lsp.Lexer
+import mois.lsp.Library
+import mois.lsp.Moidoc
+import mois.lsp.MonSource
+import mois.lsp.SourceHeader
+import mois.lsp.Protocol
+import mois.lsp.Query
+import mois.lsp.ReferenceLens
+import mois.lsp.Strings
+import mois.lsp.TextCodec
+import mois.lsp.Transport
+
+func analyzeText(text: string): FileFacts {
+    let server = Server()
+    return server.analyze(text)
+}
 
 class Document {
     public var uri: string = ""
@@ -8,7 +32,6 @@ class Document {
     public var version: int = 0
     public var opened: bool = false
     public var dependencies: string = ""
-    public var indexedSiblings: bool = false
     public var facts: FileFacts = FileFacts()
 }
 
@@ -132,7 +155,7 @@ class Server {
         var uri = params.find("rootUri").text
         if uri == "" {
             let folders = params.find("workspaceFolders")
-            if folders.kind == lspSymbolId(LspSymbolKind.Method) && folders.children.len() > 0 {
+            if folders.kind == lspJsonId(LspJsonKind.Array) && folders.children.len() > 0 {
                 uri = lspFind(folders.at(0), "uri").text
             }
         }
@@ -144,7 +167,7 @@ class Server {
         let completion = lspFind(caps.find("textDocument"), "completion")
         let support = lspFind(completion.find("completionItem"), "snippetSupport")
         let details = lspFind(completion.find("completionItem"), "labelDetailsSupport")
-        labelDetails = details.kind == lspSymbolId(LspSymbolKind.Function) && details.boolValue
+        labelDetails = details.kind == lspJsonId(LspJsonKind.Boolean) && details.boolValue
         snippets = support.kind == lspJsonId(LspJsonKind.Boolean) && support.boolValue
         let workspace = caps.find("workspace")
         let files = workspace.find("didChangeWatchedFiles")
@@ -153,15 +176,15 @@ class Server {
     }
 
     private method registerWatch(): void {
-        let params = "{\"registrations\":[{\"id\":\"mois-watch\",\"method\":\"workspace/didChangeWatchedFiles\",\"registerOptions\":{\"watchers\":[{\"globPattern\":\"**/*.moi\"}]}}]}"
+        let params = "{\"registrations\":[{\"id\":\"mois-watch\",\"method\":\"workspace/didChangeWatchedFiles\",\"registerOptions\":{\"watchers\":[{\"globPattern\":\"**/*.moi\"},{\"globPattern\":\"**/*.mon\"}]}}]}"
         Frames.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"client/registerCapability\",\"params\":" + params + "}")
     }
 
     private method loadProject(): void {
         if root == "" { return }
         let list = joinPath(root, "bootstrap/compiler-modules.list")
-        if Runtime.fileExists(list) == false { return }
-        let text = Runtime.readText(list)
+        if Files.exists(list) == false { return }
+        let text = Files.readText(list)
         let lines = TextCodec.split(text, "\n")
         var index = 0
         while index < lines.len() {
@@ -170,7 +193,7 @@ class Server {
             if bar >= 0 { line = lspSlice(line, 0, bar) }
             if line != "" && lspStarts(line, "#") == false {
                 let path = joinPath(root, line)
-                if Runtime.fileExists(path) { openPath(path, pathToUri(path), 0) }
+                if Files.exists(path) { openPath(path, pathToUri(path), 0) }
             }
             index = index + 1
         }
@@ -194,28 +217,110 @@ class Server {
         updateBuffer(current, doc.find("text").text)
     }
 
-    private method updateBuffer(document: Document, text: string): void {
+    private method analyzeFile(path: string, text: string): FileFacts {
         let facts = analyze(text)
-        document.facts = facts
-        loadSiblings(document)
-        analyzeDocument(document)
-        publish(document)
+        var folder = path
+        // A matching package name alone does not establish project ownership.
+        let parent = lspLastIndex(path, "/")
+        if parent > 0 { facts.sourceDirectory = lspSlice(path, 0, parent) }
+        while folder != "" {
+            let slash = lspLastIndex(folder, "/")
+            if slash <= 0 { break }
+            folder = lspSlice(folder, 0, slash)
+            if Files.exists(joinPath(folder, "moislang.properties")) {
+                facts.projectRoot = folder
+                break
+            }
+        }
+        return facts
     }
 
-    public method analyzeDocument(document: Document): void {
-        CompilerAnalysis.apply(document.facts, document.uri, declarations(document))
+    private method updateBuffer(document: Document, text: string): void {
+        let previous = document.facts.packageName
+        let facts = analyzeFile(document.path, text)
+        document.facts = facts
+        loadSiblings(document)
+        checkBuffer(document)
+        publish(document)
+        refreshImports(document.uri, previous, facts.packageName)
+    }
+
+    public method checkBuffer(document: Document): void {
+        let facts = lspSnapshot(document)
+        CompilerAnalysis.apply(facts, document.uri, declarations(document))
+        var i = 0
+        while i < facts.imports.len() {
+            let path = facts.imports[i].path
+            if hiddenImport(document, path) {
+                let issue = Diagnostic()
+                issue.code = 6009
+                issue.start = facts.imports[i].start
+                issue.end = facts.imports[i].end
+                issue.message = "cannot resolve import " + path + ": declaration is not visible from this file"
+                facts.diagnostics.push(issue)
+            }
+            i = i + 1
+        }
+    }
+
+    // Match ProjectResolver.hiddenImport. Unknown files may be outside the
+    // editor index. Only reject a named type with known, inaccessible owners.
+    private method hiddenImport(origin: Document, path: string): bool {
+        let dot = lspLastIndex(path, ".")
+        if dot <= 0 { return false }
+        let pkg = lspSlice(path, 0, dot)
+        let name = lspSlice(path, dot + 1, lspSize(path))
+        let query = Query()
+        var hidden = false
+        var i = 0
+        while i < documents.len() {
+            let other = lspDocumentAt(documents, i)
+            i = i + 1
+            if other.uri == origin.uri || other.facts.packageName != pkg { continue }
+            let top = query.findTop(other.facts, name)
+            if top < 0 || other.facts.symbols[top].kind == 1 { continue }
+            if Library.visible(origin.facts, other.facts, lspSymbolAt(other.facts.symbols, top)) { return false }
+            hidden = true
+        }
+        return hidden
+    }
+
+    private method importsPackage(document: Document, pkg: string): bool {
+        if pkg == "" { return false }
+        var i = 0
+        while i < document.facts.imports.len() {
+            let path = document.facts.imports[i].path
+            if path == pkg || lspStarts(path, pkg + ".") { return true }
+            i = i + 1
+        }
+        return false
+    }
+
+    private method refreshImports(uri: string, previous: string, current: string): void {
+        var i = 0
+        while i < documents.len() {
+            let consumer = lspDocumentAt(documents, i)
+            i = i + 1
+            if consumer.opened == false || consumer.uri == uri { continue }
+            if importsPackage(consumer, previous) || importsPackage(consumer, current) {
+                let before = Protocol.diagnostics(consumer.facts)
+                consumer.facts = analyzeFile(consumer.path, consumer.facts.source)
+                checkBuffer(consumer)
+                if before != Protocol.diagnostics(consumer.facts) { publish(consumer) }
+            }
+        }
     }
 
     private method openPath(path: string, uri: string, version: int): void {
         if uri == "" { return }
         if find(uri) >= 0 { return }
         var text = ""
-        if path != "" && Runtime.fileExists(path) { text = Runtime.readText(path) }
+        if path != "" && Files.exists(path) { text = Files.readText(path) }
         let document = Document()
         document.uri = uri
         document.path = path
         document.version = version
-        document.facts = analyze(text)
+        document.facts = analyzeFile(path, text)
         documents.push(document)
     }
 
@@ -227,7 +332,7 @@ class Server {
         let changes = params.find("contentChanges")
         let version = doc.find("version").number
         if current.opened == false || version <= current.version { return }
-        if changes.kind != lspSymbolId(LspSymbolKind.Method) || changes.children.len() == 0 { return }
+        if changes.kind != lspJsonId(LspJsonKind.Array) || changes.children.len() == 0 { return }
         // Each range refers to the preceding edit. Publish only the final version.
         var snapshot = lspSnapshot(current)
         var text = snapshot.source
@@ -276,6 +381,8 @@ class Server {
 
     private method didClose(params: JsonValue): void {
         let uri = lspFind(params.find("textDocument"), "uri").text
+        let closed = documentOf(params)
+        let previous = closed.facts.packageName
         var kept: Document[] = []
         var index = 0
         while index < documents.len() {
@@ -292,6 +399,13 @@ class Server {
         writer.endArray()
         writer.endObject()
         Frames.write(Protocol.notify("textDocument/publishDiagnostics", writer.text()))
+        // Closing an editor discards unsaved modifiers, not the saved source.
+        var current = ""
+        if lspStarts(uri, "file://") && lspEnds(closed.path, ".moi") && Files.exists(closed.path) {
+            openPath(closed.path, uri, 0)
+            current = documentOf(params).facts.packageName
+        }
+        refreshImports(uri, previous, current)
     }
 
     private method publish(document: Document): void {
@@ -689,7 +803,7 @@ class Server {
             let other = lspDocumentAt(documents, docIndex)
             let packageName = other.facts.packageName
             let importPath = sourceImportPath(other)
-            if other.uri != document.uri && packageName != "" && importPath != "" && Library.internal(packageName) == false && packageName != document.facts.packageName && imported(document, packageName) == false && imported(document, importPath) == false && hasTop(other, name) {
+            if other.uri != document.uri && packageName != "" && importPath != "" && Library.internal(packageName) == false && packageName != document.facts.packageName && imported(document, packageName) == false && imported(document, importPath) == false && visibleTop(document, other, name) {
                 writeImportAction(writer, document, importPath, preferred)
                 preferred = false
             }
@@ -723,6 +837,16 @@ class Server {
         writer.endObject()
         writer.endObject()
         writer.endObject()
+    }
+
+    private method visibleTop(origin: Document, other: Document, name: string): bool {
+        var index = 0
+        while index < other.facts.symbols.len() {
+            let symbol = lspSymbolAt(other.facts.symbols, index)
+            if symbol.owner < 0 && symbol.name == name && Library.visible(origin.facts, other.facts, symbol) { return true }
+            index = index + 1
+        }
+        return false
     }
 
     private method hasTop(document: Document, name: string): bool {
@@ -800,7 +924,7 @@ class Server {
 
     private method watched(params: JsonValue): void {
         let changes = params.find("changes")
-        if changes.kind != lspSymbolId(LspSymbolKind.Method) { return }
+        if changes.kind != lspJsonId(LspJsonKind.Array) { return }
         var index = 0
         while index < changes.children.len() {
             let change = changes.at(index)
@@ -812,23 +936,40 @@ class Server {
                 index = index + 1
                 continue
             }
-            if kind == lspFileChangeId(LspFileChangeKind.Deleted) {
+            var previous = ""
+            if existing >= 0 { previous = documents[existing].facts.packageName }
+            let contract = lspEnds(path, ".mon")
+            if kind == 3 || contract {
                 var kept: Document[] = []
                 var doc = 0
                 while doc < documents.len() {
-                    if documents[doc].uri != uri { kept.push(documents[doc]) }
+                    if documents[doc].uri != uri && (contract == false || lspStarts(documents[doc].uri, uri + "#mon/") == false) { kept.push(documents[doc]) }
                     doc = doc + 1
                 }
                 documents = kept
+                if contract && kind != 3 {
+                    // Reload through the import so a repaired or newly created
+                    // frame gets its package from the consumer, never the URI.
+                    var consumer = 0
+                    let count = documents.len()
+                    while consumer < count {
+                        if documents[consumer].opened { loadSiblings(lspDocumentAt(documents, consumer)) }
+                        consumer = consumer + 1
+                    }
+                }
             } else if lspEnds(path, ".moi") {
                 let found = find(uri)
                 if found >= 0 {
-                    documents[found].facts = analyze(Runtime.readText(path))
+                    documents[found].facts = analyzeFile(path, Files.readText(path))
                     publish(documents[found])
                 } else {
                     openPath(path, uri, 1)
                 }
             }
+            var current = ""
+            let loaded = find(uri)
+            if loaded >= 0 { current = documents[loaded].facts.packageName }
+            refreshImports(uri, previous, current)
             index = index + 1
         }
     }
@@ -861,10 +1002,8 @@ class Server {
         writer.beginObject()
         writer.keyString("label", item.label)
         writer.keyInt("kind", item.kind)
-        if item.label == "argument" && item.detail == "method argument(index: int): string" {
-            writer.keyString("detail", "Runtime.argument(index: int | string): string")
-        } else { writer.keyString("detail", item.detail) }
-        if labelDetails && (item.kind == lspCompletionId(LspCompletionKind.Method) || item.kind == lspCompletionId(LspCompletionKind.Function)) {
+        writer.keyString("detail", item.detail)
+        if labelDetails && (item.kind == 2 || item.kind == 3) {
             let open = lspIndex(item.detail, "(")
             let close = lspLastIndex(item.detail, ")")
             if open >= 0 && close > open {
@@ -978,28 +1117,135 @@ class Server {
         }
     }
 
-    // The Darwin runtime cannot enumerate directories. Resolve conventional
-    // Type.moi siblings on demand, keeping open buffers authoritative.
+    // File imports can expose several types whose names differ from the
+    // filename. Register each document before following edges to stop cycles.
+    private method loadFileImports(document: Document, dir: string): void {
+        let prefix = document.facts.packageName + "."
+        var index = 0
+        while index < document.facts.imports.len() {
+            let dependency = document.facts.imports[index].path
+            index = index + 1
+            if lspStarts(dependency, prefix) == false { continue }
+            let name = lspSlice(dependency, lspSize(prefix), lspSize(dependency))
+            if name == "" || lspContains(name, "/") || lspContains(name, "\\") { continue }
+            let parts = TextCodec.split(name, ".")
+            var folder = dir
+            var pkg = document.facts.packageName
+            var part = 0
+            while part + 1 < parts.len() && parts[part] != "" {
+                if Files.exists(folder + parts[part] + ".mon") { loadSibling(folder, parts[part], pkg) }
+                folder = folder + parts[part] + "/"
+                pkg = pkg + "." + parts[part]
+                part = part + 1
+            }
+            if part + 1 == parts.len() && parts[part] != "" {
+                if part > 0 && Files.exists(folder + parts[part] + ".mon") == false { continue }
+                loadSibling(folder, parts[part], pkg)
+            }
+        }
+    }
+
+    // Analyze each compressed unit separately so file-local imports, type
+    // parameters and member visibility follow the same rules as source.
+    private method loadMon(path: string, key: string, pkg: string, name: string): void {
+        if Files.exists(path) == false { return }
+        let bytes = Files.readBytes(path)
+        let archive = MonArchive(bytes, 0, false, "")
+        if archive.library() {
+            var packages: string[] = []
+            var names: string[] = []
+            var sources: string[] = []
+            var expected = ""
+            if name != "" { expected = pkg + "." + name }
+            if archive.unpack(expected, packages, names, sources) == false { return }
+            var i = 0
+            while i < names.len() {
+                let unit = Document()
+                unit.path = path + "!" + packages[i] + "/" + names[i] + ".moi"
+                unit.uri = key
+                if i > 0 { unit.uri = key + "#mon/" + packages[i] + "." + names[i] }
+                unit.facts = analyzeFile(unit.path, sources[i])
+                documents.push(unit)
+                i = i + 1
+            }
+            return
+        }
+        if name == "" { return }
+        let reader = MonSource(bytes, 0, false)
+        let source = reader.render(pkg, name)
+        if source == "" { return }
+        let document = Document()
+        document.uri = key
+        document.path = path
+        document.facts = analyzeFile(path, source)
+        documents.push(document)
+    }
+
+    private method loadSibling(dir: string, name: string, pkg: string): void {
+        let path = dir + name + ".moi"
+        let uri = pathToUri(path)
+        if find(uri) >= 0 { return }
+        if Files.exists(path) == false {
+            let contract = dir + name + ".mon"
+            let key = pathToUri(contract)
+            if find(key) >= 0 { return }
+            loadMon(contract, key, pkg, name)
+            return
+        }
+        openPath(path, uri, 0)
+        let loaded = find(uri)
+        if loaded >= 0 { loadFileImports(lspDocumentAt(documents, loaded), dir) }
+    }
+
+    private method loadMonLibraries(folder: string): void {
+        if folder == "" { return }
+        let lock = joinPath(folder, "libs/mon.lock")
+        if Files.exists(lock) {
+            let pins = TextCodec.split(Files.readText(lock), "\n")
+            var n = 0
+            while n < pins.len() {
+                let hash = textBytes(pins[n])
+                var offset = 0
+                while offset < hash.len() {
+                    let c = hash[offset]
+                    if (c < 48 || c > 57) && (c < 97 || c > 102) { break }
+                    offset = offset + 1
+                }
+                if offset == 64 && hash.len() == 64 {
+                    let file = joinPath(folder, "libs/" + pins[n] + ".mon")
+                    let uri = pathToUri(file)
+                    if find(uri) < 0 { loadMon(file, uri, "", "") }
+                }
+                n = n + 1
+            }
+        }
+        let lines = TextCodec.split(Files.readText(joinPath(folder, "moislang.properties")), "\n")
+        var i = 0
+        while i < lines.len() {
+            let line = lspTrim(lines[i])
+            i = i + 1
+            let eq = lspIndex(line, "=")
+            if eq < 0 || lspTrim(lspSlice(line, 0, eq)) != "library.paths" { continue }
+            let paths = TextCodec.split(lspSlice(line, eq + 1, lspSize(line)), ",")
+            var j = 0
+            while j < paths.len() {
+                var path = lspTrim(paths[j])
+                j = j + 1
+                if lspSize(path) <= 4 || lspSlice(path, lspSize(path) - 4, lspSize(path)) != ".mon" { continue }
+                if lspStarts(path, "/") == false { path = joinPath(folder, path) }
+                let key = pathToUri(path)
+                if find(key) < 0 { loadMon(path, key, "", "") }
+            }
+        }
+    }
+
+    // Also resolve conventional Type.moi siblings in incomplete buffers.
     private method loadSiblings(document: Document): void {
         if root == "" || lspStarts(document.uri, "file://") == false || lspStarts(document.path, joinPath(root, "")) == false { return }
         let dir = lspSlice(document.path, 0, lspLastIndex(document.path, "/") + 1)
+        loadMonLibraries(document.facts.projectRoot)
+        loadFileImports(document, dir)
         var i = 0
-        if document.indexedSiblings == false {
-            document.indexedSiblings = true
-            let manifest = dir + "mois.sources"
-            if Runtime.fileExists(manifest) {
-                let files = TextCodec.split(Runtime.readText(manifest), "\n")
-                var file = 0
-                while file < files.len() {
-                    let name = lspTrim(files[file])
-                    if lspEnds(name, ".moi") && lspContains(name, "/") == false && lspContains(name, "\\") == false {
-                        let path = dir + name
-                        if Runtime.fileExists(path) { openPath(path, pathToUri(path), 0) }
-                    }
-                    file = file + 1
-                }
-            }
-        }
         var attempts = 0
         var checked: string[] = []
         while i < document.facts.uses.len() && attempts < 32 {
@@ -1012,20 +1258,17 @@ class Server {
                     continue
                 }
                 checked.push(use.name)
-                let path = dir + use.name + ".moi"
-                let uri = pathToUri(path)
-                if find(uri) < 0 {
-                    attempts = attempts + 1
-                    if Runtime.fileExists(path) { openPath(path, uri, 0) }
-                }
+                attempts = attempts + 1
+                loadSibling(dir, use.name, document.facts.packageName)
             }
             i = i + 1
         }
     }
 
     private method declarations(document: Document): string {
+        let facts = lspSnapshot(document)
+        facts.coreHeaders = ""
         var text = ""
-        var coreHeaders = ""
         // Signatures can mention generic types from another library file.
         // Include their headers in analysis without adding imports to the buffer.
         var included = ""
@@ -1034,9 +1277,8 @@ class Server {
         while i < modules.len() {
             let entry = lspDocumentAt(modules, i)
             if entry.path != entry.facts.packageName && Library.available(document.facts, entry) && Library.referenced(document.facts, entry) {
-                if entry.facts.packageName == "moilang.library.core" {
-                    coreHeaders = coreHeaders + "\n" + entry.facts.source
-                } else { text = text + "\n" + entry.facts.source }
+                if entry.facts.packageName == "moilang.library.core" { facts.coreHeaders = facts.coreHeaders + "\n" + entry.facts.source }
+                else { text = text + "\n" + entry.facts.source }
                 included = included + "/" + entry.path + "/"
                 pending = pending + entry.dependencies
             }
@@ -1050,9 +1292,8 @@ class Server {
                 let entry = lspDocumentAt(modules, i)
                 let key = "/" + entry.path + "/"
                 if entry.path != entry.facts.packageName && lspContains(paths, key) && lspContains(included, key) == false {
-                    if entry.facts.packageName == "moilang.library.core" {
-                        coreHeaders = coreHeaders + "\n" + entry.facts.source
-                    } else { text = text + "\n" + entry.facts.source }
+                    if entry.facts.packageName == "moilang.library.core" { facts.coreHeaders = facts.coreHeaders + "\n" + entry.facts.source }
+                    else { text = text + "\n" + entry.facts.source }
                     included = included + key
                     pending = pending + entry.dependencies
                 }
@@ -1068,8 +1309,7 @@ class Server {
             }
             i = i + 1
         }
-        document.facts.coreHeaderLength = lspSize(coreHeaders)
-        return text + coreHeaders
+        return text
     }
 
     private method addForeignItems(origin: Document, prefix: string, items: CompletionItem[]): void {
@@ -1082,7 +1322,7 @@ class Server {
                 var index = 0
                 while index < document.facts.symbols.len() && items.len() < 200 {
                     let symbol = lspSymbolAt(document.facts.symbols, index)
-                    if symbol.owner < 0 && symbol.isPrivate == false && query.score(symbol.name, prefix) > 0 && query.hasItem(items, symbol.name) == false {
+                    if symbol.owner < 0 && Library.visible(origin.facts, document.facts, symbol) && query.score(symbol.name, prefix) > 0 && query.hasItem(items, symbol.name) == false {
                         let importPath = sourceImportPath(document)
                         var needsImport = imported(origin, document.facts.packageName) == false && imported(origin, importPath) == false
                         if symbol.kind != lspSymbolId(LspSymbolKind.Function) {
@@ -1146,7 +1386,7 @@ class Server {
             var index = 0
             while index < document.facts.symbols.len() {
                 let symbol = lspSymbolAt(document.facts.symbols, index)
-                if symbol.owner < 0 && symbol.name == name {
+                if symbol.owner < 0 && symbol.name == name && (document.uri == origin.uri || Library.visible(origin.facts, document.facts, symbol)) {
                     let preferred = document.facts.packageName == origin.facts.packageName || imported(origin, document.facts.packageName)
                     if found < 0 || preferred { found = docIndex * 100000 + index }
                 }

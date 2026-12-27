@@ -84,7 +84,25 @@ make test
 make test-compiler
 ```
 
-The two test targets use Python 3 as a test client, starting the server with an empty PATH. The compiler test checks navigation against the schema 4 fixture. Run `make test-install` to package the binary and exercise the installer with local release assets, checksum failure handling, a real LSP session and removal under an isolated prefix.
+### Configure the bootstrap
+
+Use `scripts/ci-toolchain` for a reproducible build with Moil preview.12 and its matching sources. Functions and methods with no return value use `void`. The editor reports the retired `unit` type and offers a quick fix to replace it with `void`.
+
+Moil reads `moislang.properties` in the staged project and resolves the qualified entry `mois.lsp.Main` under `src`. The build runs `moil build mois.lsp.Main --emit-asm aarch64-apple-darwin -o server.s`. To add a dependency, import its file from the module that needs it. For example, `import mois.lsp.Facts` loads `src/Facts.moi`, including `FileFacts` and `Symbol`. Follow the filename even when it differs from the type name.
+
+```sh
+make bootstrap-tree
+make test-bootstrap
+make BOOTSTRAP_ENTRY=mois.lsp.Main
+```
+
+`make bootstrap-tree` runs `moil index` and prints exported types and their source paths in the import closure. Files containing only functions can participate without appearing in this output. Moil follows imports transitively, including unused explicit imports. Files outside the import closure stay out of compilation.
+
+The Darwin preview reserves `mois.compiler` for self-builds and cannot enumerate package directories. In a temporary project, `scripts/stage-analysis` adapts the upstream analysis packages to private file imports. The build also generates `Version.moi` and `LibraryIndex.moi` and adds streaming input to a private copy of the native runtime. Moil uses its own runtime manifest. The LSP has no source manifest.
+
+### Tests
+
+Both `make test` and `make test-compiler` use Python 3 as a test client, starting the server with an empty PATH. The compiler test checks navigation against the schema 4 fixture. Run `make test-install` to package the binary and exercise the installer with local release assets, checksum failure handling, a real LSP session and removal under an isolated prefix.
 
 Run `make benchmark` to time stdio requests against `src/Main.moi`. Each row reports the first round trip, the median of seven requests (one for opening), and a digest of the decoded results. Compare binaries using the same source tree and workspace path. The edit benchmark changes a trailing comment on each iteration and waits for diagnostics for that version.
 
@@ -127,17 +145,19 @@ Install `mois-lsp` separately and reopen a `.moi` file. If a GUI editor cannot f
 The clients retain their existing identifiers and versions for upgrade compatibility. To update them, change `EDITOR_REVISION` in the workflow to a tested commit of [moislang/editor-extensions](https://github.com/moislang/editor-extensions). The build checks the VS Code client against the exact server archive, runs JetBrains tests, and verifies all three package manifests. Publishing to editor marketplaces stays in the extensions repository.
 
 
-`scripts/build-server` links the analysis pipeline into the server in manifest order and stages a private runtime copy for streaming stdin. The compiler checkout and its CLI stay unchanged. The server has its own entry point and contains no compiler command dispatcher.
+`scripts/build-server` links the reachable analysis modules into the server and stages a private runtime copy for streaming stdin. The compiler checkout and its CLI stay unchanged. The server has its own entry point and contains no compiler command dispatcher.
 
-The server calls `AnalysisApi.analyzeAtPath` directly on in-memory buffers. It matches compiler declarations and references by UTF-8 byte offset. The local binder supplies members, completion details and incomplete constructs. Single-file diagnostics can report unresolved project dependencies.
+The server analyzes in-memory buffers with `AnalysisApi.analyzeAtPath`. When Moil's `SourceHeader.needsNumericSupport` detects operations that require numeric helpers, the server uses `compileScopedSource` with the helper signatures in a separate module. This lets the compiler resolve operations such as comparing a `uint64` index with an array length without exposing internal helpers in completion. The server matches declarations and references by UTF-8 byte offset. Single-file diagnostics can report unresolved project dependencies.
 
 When Moil returns a whole line for error 3001, the server uses the compiler's name graph and local bindings to highlight a likely unresolved name or member. If there is no candidate, it marks a point at the start of the statement. These locations are estimates. Explicit compiler spans and insertion points take precedence. For unclosed strings and block comments, the server highlights the opening delimiter.
 
 ## Standard library completion
 
-The build indexes classes, functions, interfaces, structs and traits from the selected Moil checkout under `bootstrap/library`. Member signatures are parsed on demand. The executable includes this snapshot and the intrinsic `Runtime`, `Console` and `Reflection` APIs. No compiler process or library checkout is needed for completion. Rebuild to refresh the snapshot.
+The build indexes classes, functions, interfaces, structs and traits from the selected Moil checkout under `bootstrap/library`. Member signatures are parsed on demand. The executable includes this snapshot and the intrinsic `Console` and `Reflection` APIs. No compiler process or library checkout is needed for completion. Rebuild to refresh the snapshot.
 
-The server links the compiler analysis API privately. Applications can import standard library packages and project dependencies. Imports under `builtin.*` are rejected with MOISL4033. The namespace `mois.compiler` and its descendants are reserved. Moil reports `MOISL4028` for these imports, including imports of individual files.
+The server links the compiler analysis API privately. Imports under `builtin.*` are rejected with MOISL4033. Compiler classes follow the same visibility rules as other classes. A private class stays in its file, an unmarked class stays in its project, and a public class is available across projects. The nearest `moislang.properties` identifies the project. Without a configuration, both the directory and package must match for unmarked classes.
+
+An explicit import naming a known inaccessible type reports MOISL6009 even when unused. Package imports expose only visible declarations. Opening, editing or closing a provider refreshes diagnostics for open importers. An unknown import alone is not evidence of an access violation because the editor index may be incomplete.
 
 - Type `InMp` to find `IntMap` by abbreviation.
 - Prefix matches rank ahead of subsequence matches. Within each group, local variables and visible declarations rank ahead of new imports. Start typing to include functions outside the current scope.
@@ -153,7 +173,7 @@ Migrate existing `mois.library.*` imports to `moilang.library.*` and use the mat
 
 ## Required imports
 
-Use a Moil checkout with file-local import checks when building the server. Console output requires `import moilang.library.io.Console` and Runtime calls require `import moilang.library.runtime.Runtime` in each file that uses them. The LSP reports missing imports on the identifier. Accept a completion or use the import quick fix to add the declaration. Unresolved types in annotations are errors even when the variable is unused.
+Use a Moil checkout with file-local import checks when building the server. Console output requires `import moilang.library.io.Console` and argument access requires `import moilang.library.runtime.process.ProcessArguments` in each file that uses them. The LSP reports missing imports on the identifier. Accept a completion or use the import quick fix to add the declaration. Unresolved types in annotations are errors even when the variable is unused.
 
 ```moi
 package com.aggitech
@@ -199,7 +219,7 @@ constructor retains positional field initialization. A method named
 
 ```mois
 package demo
-import moilang.library.runtime.Runtime
+import moilang.library.runtime.process.ProcessArguments
 import moilang.library.io.Console
 
 class User {
@@ -213,7 +233,7 @@ class User {
 func main(): int {
     let user = User(42)
     Console.printline(user.getId())
-    Console.printline(Runtime.argument("type"))
+    Console.printline(ProcessArguments.named("type"))
     return 0
 }
 ```
@@ -224,11 +244,11 @@ Use `this.id` to distinguish a field from a parameter named `id`.
 Static methods have no implicit receiver. Constructor overloading and
 private constructors are unsupported.
 
-`Runtime.argument(0)` reads the first program argument. With a string
-key, `Runtime.argument("type")` returns the first exact match for
+`ProcessArguments.at(0)` reads the first program argument. With a string
+key, `ProcessArguments.named("type")` returns the first exact match for
 `type=value`, `--type=value` or `--type value`, keeping any further equals
 signs. A separate value cannot begin with `--`. An empty or absent value
-yields an empty string. Known invalid key types report MOISL4029.
+yields an empty string.
 
 ## Generic classes, structs and functions
 
@@ -290,20 +310,8 @@ instance methods, including methods from an `impl` in the class file.
 Constructors are excluded from selectors. Private members are visible
 only inside their owner. For example, `Console.` offers `print`,
 `printline`, `println` and `readln`. With `import moilang.library.io.Console`,
-`let name = Console.readln()` reads one line as a string. With the scoped compiler,
-file access goes through library APIs. The preview compiler also exposes
-the earlier `readBytes(path)` builtin.
-
-### Optional types and variadic calls
-
-Build with matching Moi sources and compiler (tested against `3654096`).
-The editor resolves `T?` as `Option<T>` and suggests `Some(value)` and
-`None()` in optional contexts. Import the factories from `moilang.library.core`.
-`T?[]` is an array of options and `T[]?` is an optional array.
-For `func join(first: int, rest: int...)`, signature help keeps `rest`
-active throughout `join(1, xs..., 3, 4)`. The editor flags each use of
-`async`, `await`, `mut` or `null` as an identifier with `MOISL1003`.
-Use `parallelForEach(1, consumer)` and `Pulsar.join()` for task execution.
+`let name = Console.readln()` reads one line as a string. File input
+uses `Files.readBytes(path)` from `moilang.library.runtime.files.Files` and returns a byte array.
 
 Member lookup prefers a declaration in the current file, then the same
 package, an explicit type or library file import, and finally a package
@@ -330,7 +338,7 @@ preserving original byte offsets. The result cache belongs to the current
 buffer version. Incomplete expressions may still lack a type if preceding
 errors prevent analysis.
 
-For a string such as `Runtime.argument("type")`, the single-line postfix
+For a string such as `ProcessArguments.named("type")`, the single-line postfix
 suggestions `textBytes` and `byteLength` rewrite the receiver to
 `textBytes(expr)` and `textBytes(expr).len()`. The latter counts UTF-8
 bytes. Array suggestions include `get`, `push`, `pop`, `len` and `length`
@@ -355,7 +363,7 @@ with the inferred element type.
 - Semantic tokens
 - A file watcher registration when the client allows it
 
-The server indexes open files and looks for unopened `Type.moi` siblings referenced by name inside the workspace. For files that group multiple declarations, list their filenames in an optional `mois.sources` next to the source, one sibling filename per line. This is an editor index hint and does not grant access to declarations in other packages. On startup the server also reads `bootstrap/compiler-modules.list` when that file is under the workspace root, which is how a Moil checkout is indexed before each file is opened.
+The server indexes open files and looks for unopened `Type.moi` siblings referenced by name inside the workspace. It follows same-package file imports recursively, including files that group several declarations. On startup the server also reads `bootstrap/compiler-modules.list` when that file is under the workspace root, which is how a Moil checkout is indexed before each file is opened.
 
 Positions and semantic token lengths use UTF-16. The server accepts incremental UTF-16 edits in order and full document replacements.
 
