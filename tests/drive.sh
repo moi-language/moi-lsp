@@ -126,6 +126,104 @@ with open(os.path.join(root, "VERSION")) as version_file:
 caps = init.get("result", {}).get("capabilities", {})
 check("initialize", caps.get("hoverProvider") is True and caps.get("definitionProvider") is True)
 notify("initialized", {})
+import pathlib, tempfile
+with tempfile.TemporaryDirectory(dir=os.path.join(root, "build")) as workspace:
+    folder = pathlib.Path(workspace)
+    contract = folder / "Rate.mon"
+    frame = bytes.fromhex("4d4f4e01 0452617465 01 01 06666163746f72 010006 01 057363616c65 0101 01 03 001032")
+    contract.write_bytes(frame)
+    mon_uri = (folder / "Main.moi").as_uri()
+    mon_text = "package demo\nimport demo.Rate\nfunc main(): int {\n    let rate = Rate()\n    rate.\n}\n"
+    notify("textDocument/didOpen", {"textDocument": {"uri": mon_uri, "languageId": "moislang", "version": 1, "text": mon_text}})
+    def mon_items():
+        response = request("textDocument/completion", {"textDocument": {"uri": mon_uri}, "position": {"line": 4, "character": 9}})
+        return {item["label"]: item for item in response["result"]["items"]}
+    members = mon_items()
+    check("MON class completion", "factor" in members and "scale" in members)
+    contract.write_bytes(frame.replace(b"scale", b"times"))
+    notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": contract.as_uri(), "type": 2}]})
+    changed = mon_items()
+    check("MON contract refresh", "times" in changed and "scale" not in changed)
+    contract.write_bytes(frame[:-1])
+    notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": contract.as_uri(), "type": 2}]})
+    check("MON rejects truncated body", "times" not in mon_items())
+    contract.write_bytes(frame)
+    notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": contract.as_uri(), "type": 2}]})
+    check("MON repair", "scale" in mon_items())
+    compact = bytes.fromhex("4d4f4e01 4452617465 01 01 06666163746f72 06 02 057363616c65 81 03 001032 046563686f 81 01 00")
+    contract.write_bytes(compact)
+    notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": contract.as_uri(), "type": 2}]})
+    items = mon_items()
+    direct = items.get("echo", {}).get("detail", "")
+    checked = items.get("scale", {}).get("detail", "")
+    check("MON v1 direct signature", "int16" in direct and "int32" in direct and "Result" not in direct)
+    check("MON v1 checked signature", "Result" in checked and "MonError" in checked)
+    notify("textDocument/didClose", {"textDocument": {"uri": mon_uri}})
+    contract.unlink()
+    notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": contract.as_uri(), "type": 3}]})
+    # Produced by moil mon pack demo.Shop Item.moi Cart.moi -o Shop.mon
+    library = folder / "Shop.mon"
+    library.write_bytes(bytes.fromhex("""
+4d4f4e01000100014511e569b31b0964656d6f2e53686f70000204497465
+6d0000647061636b6167652085001b0d0a7075626c696320636c61737320
+80002606207b0a20202020830018137661722070726963653a20696e7433
+32203d20368800201a636f6e7374727563746f722829207b7d0a7d0a0443
+6172740000c58e006c05696d706f727486007d002e8000708a008280003c
+8e0082046974656d3a82009e003d8100070128299900850120208500c10d
+6d6574686f6420746f74616c286e8300c600298300080e207b2072657475
+726e20746869732e800067002e8100ee04202a206e208000cd
+    """))
+    cart_text = mon_text.replace("demo.Rate", "demo.Shop").replace("Rate()", "Cart()")
+    notify("textDocument/didOpen", {"textDocument": {"uri": mon_uri, "languageId": "moislang", "version": 1, "text": cart_text}})
+    cart = mon_items()
+    check("MON library class", "item" in cart and "total" in cart)
+    nested_call = cart_text.replace("rate.", "rate.item.")
+    notify("textDocument/didChange", {"textDocument": {"uri": mon_uri, "version": 2}, "contentChanges": [{"text": nested_call}]})
+    nested_items = request("textDocument/completion", {"textDocument": {"uri": mon_uri}, "position": {"line": 4, "character": 14}})
+    check("MON library nested field", "price" in [item["label"] for item in nested_items["result"]["items"]])
+    notify("textDocument/didClose", {"textDocument": {"uri": mon_uri}})
+    external = folder / "external.mon"
+    library.rename(external)
+    notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": library.as_uri(), "type": 3}]})
+    props = folder / "moislang.properties"
+    props.write_text("root.package=customer\nlibrary.paths=external.mon\n")
+    notify("textDocument/didOpen", {"textDocument": {"uri": mon_uri, "languageId": "moislang", "version": 3, "text": cart_text.replace("package demo", "package customer")}})
+    check("MON library.paths completion", "total" in mon_items())
+    notify("textDocument/didClose", {"textDocument": {"uri": mon_uri}})
+    props.unlink()
+    external.unlink()
+    notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": external.as_uri(), "type": 3}]})
+    # Compiler-emitted dictionary. Completion requires no cached MlBC or source.
+    import hashlib
+    dictionary = bytes.fromhex("""
+4d4f4e010003000133c27c5fed3564623237666565616539313338313365
+663664613436663037333265653936316666306665346464356133376364
+3934366638353434356165313666303361200964656d6f2e53686f700002
+044974656d00000000010000647061636b616765208500200d0a7075626c
+696320636c6173732080002b06207b0a2020202083001813766172207072
+6963653a20696e743332203d203688002017636f6e7374727563746f7228
+29207b7d0a7d0a044361727480006f03020000a98e007105696d706f7274
+860082002e8000758a00878000418e0087046974656d3a8200a3003d8100
+0701282999008a0120208500c60d6d6574686f6420746f74616c286e8300
+cb00298300088200b6
+    """)
+    pin = hashlib.sha256(dictionary).hexdigest()
+    (folder / "libs").mkdir()
+    (folder / "libs" / (pin + ".mon")).write_bytes(dictionary)
+    (folder / "libs" / "mon.lock").write_text(pin + "\n")
+    props.write_text("root.package=customer\n")
+    notify("textDocument/didOpen", {"textDocument": {"uri": mon_uri, "languageId": "moislang", "version": 4, "text": cart_text.replace("package demo", "package customer")}})
+    check("MON pinned dictionary without MlBC", "total" in mon_items())
+    notify("textDocument/didClose", {"textDocument": {"uri": mon_uri}})
+    props.unlink()
+    (folder / "contracts").mkdir()
+    nested = folder / "contracts" / "Rate.mon"
+    nested.write_bytes(frame)
+    nested_text = mon_text.replace("demo.Rate", "demo.contracts.Rate")
+    notify("textDocument/didOpen", {"textDocument": {"uri": mon_uri, "languageId": "moislang", "version": 2, "text": nested_text}})
+    check("MON nested completion", "scale" in mon_items())
+    notify("textDocument/didClose", {"textDocument": {"uri": mon_uri}})
+    notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": nested.as_uri(), "type": 3}]})
 notify("textDocument/didOpen", opened)
 len_pos = position(source, "p.len()")
 len_pos["character"] += 2

@@ -35,7 +35,8 @@ module() {
     } > "$out/$name.moi"
 }
 module AnalysisApi analysis/AnalysisApi.moi
-module SourceHeader project/SourceHeader.moi
+module SourceHeader project/SourceHeader.moi project/MonArchive.moi
+module MonSource project/MonSource.moi
 module AnalysisResult analysis/result/*.moi
 # Only the native text helpers are needed from the VM and host packages.
 module Analyzer_vm vm/VmText.moi

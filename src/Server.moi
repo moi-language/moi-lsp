@@ -11,6 +11,8 @@ import mois.lsp.Json
 import mois.lsp.Lexer
 import mois.lsp.Library
 import mois.lsp.Moidoc
+import mois.lsp.MonSource
+import mois.lsp.SourceHeader
 import mois.lsp.Protocol
 import mois.lsp.Query
 import mois.lsp.ReferenceLens
@@ -173,7 +175,7 @@ class Server {
     }
 
     private method registerWatch(): void {
-        let params = "{\"registrations\":[{\"id\":\"mois-watch\",\"method\":\"workspace/didChangeWatchedFiles\",\"registerOptions\":{\"watchers\":[{\"globPattern\":\"**/*.moi\"}]}}]}"
+        let params = "{\"registrations\":[{\"id\":\"mois-watch\",\"method\":\"workspace/didChangeWatchedFiles\",\"registerOptions\":{\"watchers\":[{\"globPattern\":\"**/*.moi\"},{\"globPattern\":\"**/*.mon\"}]}}]}"
         Frames.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"client/registerCapability\",\"params\":" + params + "}")
     }
 
@@ -935,14 +937,25 @@ class Server {
             }
             var previous = ""
             if existing >= 0 { previous = documents[existing].facts.packageName }
-            if kind == 3 {
+            let contract = lspEnds(path, ".mon")
+            if kind == 3 || contract {
                 var kept: Document[] = []
                 var doc = 0
                 while doc < documents.len() {
-                    if documents[doc].uri != uri { kept.push(documents[doc]) }
+                    if documents[doc].uri != uri && (contract == false || lspStarts(documents[doc].uri, uri + "#mon/") == false) { kept.push(documents[doc]) }
                     doc = doc + 1
                 }
                 documents = kept
+                if contract && kind != 3 {
+                    // Reload through the import so a repaired or newly created
+                    // frame gets its package from the consumer, never the URI.
+                    var consumer = 0
+                    let count = documents.len()
+                    while consumer < count {
+                        if documents[consumer].opened { loadSiblings(lspDocumentAt(documents, consumer)) }
+                        consumer = consumer + 1
+                    }
+                }
             } else if lspEnds(path, ".moi") {
                 let found = find(uri)
                 if found >= 0 {
@@ -1113,24 +1126,123 @@ class Server {
             index = index + 1
             if lspStarts(dependency, prefix) == false { continue }
             let name = lspSlice(dependency, lspSize(prefix), lspSize(dependency))
-            if name == "" || lspContains(name, ".") { continue }
-            loadSibling(dir, name)
+            if name == "" || lspContains(name, "/") || lspContains(name, "\\") { continue }
+            let parts = TextCodec.split(name, ".")
+            var folder = dir
+            var pkg = document.facts.packageName
+            var part = 0
+            while part + 1 < parts.len() && parts[part] != "" {
+                if Files.exists(folder + parts[part] + ".mon") { loadSibling(folder, parts[part], pkg) }
+                folder = folder + parts[part] + "/"
+                pkg = pkg + "." + parts[part]
+                part = part + 1
+            }
+            if part + 1 == parts.len() && parts[part] != "" {
+                if part > 0 && Files.exists(folder + parts[part] + ".mon") == false { continue }
+                loadSibling(folder, parts[part], pkg)
+            }
         }
     }
 
-    private method loadSibling(dir: string, name: string): void {
+    // Analyze each compressed unit separately so file-local imports, type
+    // parameters and member visibility follow the same rules as source.
+    private method loadMon(path: string, key: string, pkg: string, name: string): void {
+        if Files.exists(path) == false { return }
+        let bytes = Files.readBytes(path)
+        let archive = MonArchive(bytes, 0, false, "")
+        if archive.library() {
+            var packages: string[] = []
+            var names: string[] = []
+            var sources: string[] = []
+            var expected = ""
+            if name != "" { expected = pkg + "." + name }
+            if archive.unpack(expected, packages, names, sources) == false { return }
+            var i = 0
+            while i < names.len() {
+                let unit = Document()
+                unit.path = path + "!" + packages[i] + "/" + names[i] + ".moi"
+                unit.uri = key
+                if i > 0 { unit.uri = key + "#mon/" + packages[i] + "." + names[i] }
+                unit.facts = analyzeFile(unit.path, sources[i])
+                documents.push(unit)
+                i = i + 1
+            }
+            return
+        }
+        if name == "" { return }
+        let reader = MonSource(bytes, 0, false)
+        let source = reader.render(pkg, name)
+        if source == "" { return }
+        let document = Document()
+        document.uri = key
+        document.path = path
+        document.facts = analyzeFile(path, source)
+        documents.push(document)
+    }
+
+    private method loadSibling(dir: string, name: string, pkg: string): void {
         let path = dir + name + ".moi"
         let uri = pathToUri(path)
-        if find(uri) >= 0 || Files.exists(path) == false { return }
+        if find(uri) >= 0 { return }
+        if Files.exists(path) == false {
+            let contract = dir + name + ".mon"
+            let key = pathToUri(contract)
+            if find(key) >= 0 { return }
+            loadMon(contract, key, pkg, name)
+            return
+        }
         openPath(path, uri, 0)
         let loaded = find(uri)
         if loaded >= 0 { loadFileImports(lspDocumentAt(documents, loaded), dir) }
+    }
+
+    private method loadMonLibraries(folder: string): void {
+        if folder == "" { return }
+        let lock = joinPath(folder, "libs/mon.lock")
+        if Files.exists(lock) {
+            let pins = TextCodec.split(Files.readText(lock), "\n")
+            var n = 0
+            while n < pins.len() {
+                let hash = textBytes(pins[n])
+                var offset = 0
+                while offset < hash.len() {
+                    let c = hash[offset]
+                    if (c < 48 || c > 57) && (c < 97 || c > 102) { break }
+                    offset = offset + 1
+                }
+                if offset == 64 && hash.len() == 64 {
+                    let file = joinPath(folder, "libs/" + pins[n] + ".mon")
+                    let uri = pathToUri(file)
+                    if find(uri) < 0 { loadMon(file, uri, "", "") }
+                }
+                n = n + 1
+            }
+        }
+        let lines = TextCodec.split(Files.readText(joinPath(folder, "moislang.properties")), "\n")
+        var i = 0
+        while i < lines.len() {
+            let line = lspTrim(lines[i])
+            i = i + 1
+            let eq = lspIndex(line, "=")
+            if eq < 0 || lspTrim(lspSlice(line, 0, eq)) != "library.paths" { continue }
+            let paths = TextCodec.split(lspSlice(line, eq + 1, lspSize(line)), ",")
+            var j = 0
+            while j < paths.len() {
+                var path = lspTrim(paths[j])
+                j = j + 1
+                if lspSize(path) <= 4 || lspSlice(path, lspSize(path) - 4, lspSize(path)) != ".mon" { continue }
+                if lspStarts(path, "/") == false { path = joinPath(folder, path) }
+                let key = pathToUri(path)
+                if find(key) < 0 { loadMon(path, key, "", "") }
+            }
+        }
     }
 
     // Also resolve conventional Type.moi siblings in incomplete buffers.
     private method loadSiblings(document: Document): void {
         if root == "" || lspStarts(document.uri, "file://") == false || lspStarts(document.path, joinPath(root, "")) == false { return }
         let dir = lspSlice(document.path, 0, lspLastIndex(document.path, "/") + 1)
+        loadMonLibraries(document.facts.projectRoot)
         loadFileImports(document, dir)
         var i = 0
         var attempts = 0
@@ -1146,7 +1258,7 @@ class Server {
                 }
                 checked.push(use.name)
                 attempts = attempts + 1
-                loadSibling(dir, use.name)
+                loadSibling(dir, use.name, document.facts.packageName)
             }
             i = i + 1
         }
