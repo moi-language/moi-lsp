@@ -15,7 +15,7 @@ test-bootstrap:
 	@sh tests/bootstrap.sh
 
 # Timestamps only invalidate the binary. Moil alone selects compilation units.
-build/mois-lsp: VERSION moislang.properties scripts/version scripts/build-server scripts/stage-analysis scripts/library-index.awk runtime/Stdin.moi
+build/mois-lsp: VERSION scripts/platform moislang.properties scripts/version scripts/build-server scripts/stage-analysis scripts/library-index.awk runtime/Stdin.moi
 	@scripts/build-server >&2
 
 ifneq ($(wildcard build/mois-lsp),)
@@ -44,6 +44,8 @@ test-compiler: export MOIL_FIXTURES = $(MOIL_SOURCE)/bootstrap/fixtures
 test-compiler: test
 
 test-install: build/mois-lsp
+	sh tests/build-server.sh
+	sh tests/portable-install.sh
 	@scripts/package
 	sh tests/install.sh
 

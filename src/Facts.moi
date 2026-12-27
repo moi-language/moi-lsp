@@ -1,5 +1,6 @@
 package mois.lsp
 
+import mois.lsp.EditorKinds
 import mois.lsp.Access
 import mois.lsp.Strings
 
@@ -40,6 +41,8 @@ class Symbol {
     public var isConstructor: bool = false
     public var arity: int = -1
     public var projectLocal: bool = false
+    // Zero-based argument position. The compiled arity still counts one array.
+    public var restIndex: int = -1
     public var isPrivate: bool = false
     public var isStatic: bool = false
     public var kind: int = 0
@@ -198,7 +201,7 @@ public class FileFacts {
         var i = 0
         while i < symbols.len() {
             let s = lspSymbolAt(symbols, i)
-            if s.kind == 4 && s.start <= offset && offset < s.rangeEnd { return s.owner }
+            if s.kind == lspSymbolId(LspSymbolKind.Method) && s.start <= offset && offset < s.rangeEnd { return s.owner }
             i = i + 1
         }
         return -1
@@ -208,7 +211,7 @@ public class FileFacts {
         var i = 0
         while i < symbols.len() {
             let routine = lspSymbolAt(symbols, i)
-            if routine.kind == 4 && routine.isStatic == false && routine.start <= offset && offset < routine.rangeEnd {
+            if routine.kind == lspSymbolId(LspSymbolKind.Method) && routine.isStatic == false && routine.start <= offset && offset < routine.rangeEnd {
                 return routine.owner
             }
             i = i + 1

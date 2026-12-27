@@ -1,5 +1,6 @@
 package mois.lsp
 
+import mois.lsp.EditorKinds
 import mois.lsp.Strings
 import mois.lsp.TextCodec
 
@@ -15,7 +16,7 @@ class JsonValue {
     public var children: JsonValue[] = []
 
     public method find(key: string): JsonValue {
-        if kind != 5 { return JsonValue() }
+        if kind != lspJsonId(LspJsonKind.Object) { return JsonValue() }
         var index = 0
         while index < keys.len() {
             if keys[index] == key {
@@ -27,7 +28,7 @@ class JsonValue {
     }
 
     public method at(index: int): JsonValue {
-        if kind != 4 || index < 0 || index >= children.len() {
+        if kind != lspJsonId(LspJsonKind.Array) || index < 0 || index >= children.len() {
             return JsonValue()
         }
         return children[index]

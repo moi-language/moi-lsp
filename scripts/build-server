@@ -1,12 +1,9 @@
 #!/bin/sh
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+platform=$(sh "$root/scripts/platform")
 compiler=$(CDPATH= cd -- "${MOIL_SOURCE:-$root/../moil}" && pwd)
 tool=$(command -v "${MOIL:-moil}") || { echo "Cannot find ${MOIL:-moil}" >&2; exit 1; }
-if [ "$(uname -s)-$(uname -m)" != Darwin-arm64 ]; then
-    echo "This native server build requires macOS arm64" >&2
-    exit 1
-fi
 case "$tool" in /*) ;; *) tool="$PWD/$tool";; esac
 cd "$root"
 version=$(scripts/version)
@@ -43,11 +40,28 @@ if [ "${1:-}" = --index ]; then
     "$tool" index "$entry"
     exit
 fi
-"$tool" build "$entry" --emit-asm aarch64-apple-darwin -o server.s
-as -arch arm64 server.s -o server.o
-sdk=$(xcrun --show-sdk-version)
-ld -arch arm64 -platform_version macos "$sdk" "$sdk" -syslibroot "$(xcrun --show-sdk-path)" -lSystem -e _main server.o -o mois-lsp
+case "$platform" in
+    darwin-aarch64)
+        "$tool" build "$entry" --emit-asm aarch64-apple-darwin -o server.s
+        as -arch arm64 server.s -o server.o
+        sdk=$(xcrun --show-sdk-version)
+        ld -arch arm64 -platform_version macos "$sdk" "$sdk" -syslibroot "$(xcrun --show-sdk-path)" -lSystem -e _main server.o -o mois-lsp
+        ;;
+    linux-aarch64|linux-x86_64)
+        "$tool" build "$entry" --emit-asm "${platform#linux-}-unknown-linux-gnu" -o server.s
+        as server.s -o server.o
+        ld -static -e _start server.o -o mois-lsp
+        ;;
+    *) exit 1 ;;
+esac
 ./mois-lsp --self-test
+# The release build uses one compiler and one set of server sources.
+# Each Linux runner links the assembly and tests the resulting binary.
+if [ "${MOIS_LSP_EMIT_LINUX:-0}" = 1 ]; then
+    for arch in aarch64 x86_64; do
+        "$tool" build "$entry" --emit-asm "$arch-unknown-linux-gnu" -o "$root/build/linux-$arch.s"
+    done
+fi
 cp "$compiler/NOTICE" "$root/build/MOIL-NOTICE"
 cp "$compiler/bootstrap/NOTICE" "$root/build/BOOTSTRAP-NOTICE"
 mv mois-lsp "$root/build/mois-lsp"

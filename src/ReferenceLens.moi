@@ -1,5 +1,6 @@
 package mois.lsp
 
+import mois.lsp.EditorKinds
 import mois.lsp.Access
 import mois.lsp.Json
 import mois.lsp.Protocol
@@ -16,7 +17,7 @@ class ReferenceLens {
         var i = 0
         while i < document.facts.symbols.len() {
             let symbol = lspSymbolAt(document.facts.symbols, i)
-            if symbol.kind == 1 || symbol.kind == 4 {
+            if symbol.kind == lspJsonId(LspJsonKind.Boolean) || symbol.kind == lspJsonId(LspJsonKind.Array) {
                 writer.beginObject()
                 writer.key("range")
                 Protocol.writeRange(writer, document.facts, symbol.start, symbol.start + symbol.length)
@@ -44,7 +45,7 @@ class ReferenceLens {
 
     public static method resolve(id: JsonValue, document: Document, data: JsonValue, show: bool): void {
         let index = data.find("index").number
-        if data.find("index").kind != 2 || data.find("version").kind != 2 {
+        if data.find("index").kind != lspJsonId(LspJsonKind.Number) || data.find("version").kind != lspJsonId(LspJsonKind.Number) {
             Frames.write(Protocol.error(id, -32602, "Missing reference lens data"))
             return
         }

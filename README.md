@@ -4,17 +4,17 @@ Language server for Moislang (`.moi`). The server is written in Moislang and spe
 
 ## Install without cloning
 
-On Apple Silicon macOS, install the latest stable release or upgrade an existing installation with the same command. No Git checkout or installed Moil is required.
+The POSIX installer selects Linux x86-64, Linux ARM64 or Apple Silicon macOS from the host. Downloads require a release whose SHA256SUMS contains that exact archive. Earlier releases only contain the macOS archive. For a prerelease, select its exact version or use a trusted local build.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/moislang/snova-lsp/master/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/moislang/moi-lsp/master/install.sh | sh
 "$HOME/.local/bin/mois-lsp" --self-test
 ```
 
 To select a published version, including a prerelease, set `MOIS_LSP_VERSION` on the receiving shell. Replace the example tag with an available release.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/moislang/snova-lsp/master/install.sh | MOIS_LSP_VERSION=v1.1.0 sh
+curl -fsSL https://raw.githubusercontent.com/moislang/moi-lsp/master/install.sh | MOIS_LSP_VERSION=v1.1.0 sh
 ```
 
 The installer checks the archive against the release SHA-256 manifest and runs the server self-test before replacing the executable. Until the first stable release, the default installation builds a pinned source snapshot using Apple Command Line Tools (`xcode-select --install`). Explicit versions always require a binary release. Add `$HOME/.local/bin` to PATH or configure the absolute path in your editor, then restart its language server.
@@ -22,10 +22,46 @@ The installer checks the archive against the release SHA-256 manifest and runs t
 To remove only the server, run
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/moislang/snova-lsp/master/uninstall.sh | sh
+curl -fsSL https://raw.githubusercontent.com/moislang/moi-lsp/master/uninstall.sh | sh
 ```
 
 For a custom location, replace `| sh` in both commands with `| PREFIX="$HOME/tools" sh`. This installs into `$HOME/tools/bin`. Neither script edits shell profiles or editor settings.
+
+## Local builds and other operating systems
+
+Install a trusted executable from disk on any compatible POSIX host.
+The installer tests it in a staging directory before replacing the old server.
+
+```sh
+MOIS_LSP_BINARY=./build/mois-lsp sh install.sh
+```
+
+On Windows, use PowerShell and Docker Desktop in Linux container mode.
+Choose the architecture of the supplied **Linux** server. With a release
+containing that platform, omit `-Binary` and optionally pass `-Version`.
+
+```powershell
+.\install.ps1 -Binary .\build\mois-lsp -Platform linux-x86_64
+& "$HOME\.local\bin\mois-lsp.cmd" --self-test
+.\install.ps1 -Uninstall
+```
+
+Use `-Prefix` to change the installation root. A compatible Windows executable
+can be supplied with `-Platform native -Binary .\mois-lsp.exe` and removed with
+`-Platform native -Uninstall`. The current compiler does not emit Windows PE.
+
+On other hosts with Docker, select `linux-x86_64` or `linux-aarch64`.
+Cross-architecture execution requires emulation support.
+
+```sh
+MOIS_LSP_DOCKER=linux-aarch64 MOIS_LSP_BINARY=./build/mois-lsp sh install.sh
+```
+
+The container launcher uses a local scratch image with the server as its only
+file. Docker must be running. The editor sends document contents over stdio.
+The container has no network or host filesystem mounts, so unopened sibling
+files cannot be indexed. Removing the launcher leaves the tagged image in
+Docker for other installations. Prefer a native build for project navigation.
 
 ## Run
 
@@ -39,7 +75,7 @@ Use `make install` to install only the server into `~/.local/bin` or override `P
 
 ## Build and test
 
-The current build targets Apple Silicon macOS. It requires the self-hosted compiler, the matching Moil source tree, Make and Apple command line tools. Override `MOIL` and `MOIL_SOURCE` to select the compiler and source tree.
+Native builds require the matching self-hosted compiler, Moil sources and Make. Use Apple command line tools on Apple Silicon or GNU binutils on Linux x86-64 and ARM64. Packaging verifies the ELF architecture with od. Override `MOIL` and `MOIL_SOURCE` to select the compiler and source tree.
 
 ```sh
 make MOIL=moil MOIL_SOURCE=../moil
@@ -72,7 +108,7 @@ Run `make benchmark` to time stdio requests against `src/Main.moi`. Each row rep
 
 ## Release the server
 
-Branch pushes and pull requests build and test on macOS ARM64. To reproduce the checks locally, run `sh tests/version.sh`, `scripts/ci-toolchain` and `make test-install` in order. The CI build downloads the matching Moil CLI and compiler sources pinned by SHA-256 in `scripts/ci-toolchain`. Update the revision, CLI URL and both digests together when changing Moil.
+The release workflow uses the macOS ARM64 compiler to generate assembly for all three targets. Linux runners link and test each Linux archive on its own architecture. To reproduce the checks locally, run `sh tests/version.sh`, `scripts/ci-toolchain` and `make test-install` in order. The CI build downloads the matching Moil CLI and compiler sources pinned by SHA-256 in `scripts/ci-toolchain`. Update the revision, CLI URL and both digests together when changing Moil.
 
 Open **Actions → LSP CI and release → Run workflow**, select `master` and enter a version. The same operation is available from GitHub CLI.
 
@@ -92,7 +128,7 @@ Automatic increments use the highest version across `VERSION` and tags with or w
 
 The workflow embeds the selected version in LSP `serverInfo.version`, runs the full suite and verifies the packaged archive. Only then does it commit `VERSION` using the initiating GitHub account and push the commit and annotated tag together. The publish job needs permission to write to `master` and create tags and releases. It uses the built-in GitHub token. If the branch advanced during testing, start a new workflow from the updated branch.
 
-The same run publishes `mois-lsp-darwin-aarch64.tar.gz`, `SHA256SUMS` and generated release notes. If publication fails after the tag push, use **Re-run failed jobs** on that run to reuse the verified commit. A direct push of a `vX.Y.Z` tag matching the committed `VERSION` also runs the build and publication steps.
+The same run publishes `mois-lsp-darwin-aarch64.tar.gz`, `mois-lsp-linux-aarch64.tar.gz`, `mois-lsp-linux-x86_64.tar.gz`, `SHA256SUMS` and generated release notes. If publication fails after the tag push, use **Re-run failed jobs** on that run to reuse the verified commit. A direct push of a `vX.Y.Z` tag matching the committed `VERSION` also runs the build and publication steps.
 
 ### Editor plugins
 

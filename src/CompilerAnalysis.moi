@@ -1,5 +1,6 @@
 package mois.lsp
 
+import mois.lsp.EditorKinds
 import mois.lsp.Access
 import mois.lsp.AnalysisScope
 import mois.lsp.AnalysisResult
@@ -44,7 +45,7 @@ class CompilerAnalysis {
     private static method modelOnly(facts: FileFacts, uri: string): bool {
         var i = 0
         while i < facts.tokens.len() {
-            if facts.tokens[i].kind == 9 || facts.tokens[i].kind == 60 { return false }
+            if facts.tokens[i].kind == lspTokenId(LspTokenKind.Function) || facts.tokens[i].kind == lspTokenId(LspTokenKind.Method) { return false }
             i = i + 1
         }
         let probe = AnalysisResult()
@@ -93,6 +94,7 @@ class CompilerAnalysis {
             diagnostics.push(item)
             i = i + 1
         }
+        DiagnosticRanges.keepReserved(facts, diagnostics)
         facts.diagnostics = diagnostics
         if diagnostics.len() > 0 { CompilerAnalysis.recoverSelector(facts) }
     }
@@ -104,10 +106,10 @@ class CompilerAnalysis {
         var i = facts.tokens.len() - 1
         while i > 0 {
             let dot = lspTokenAt(facts.tokens, i)
-            if dot.kind == 26 && (i + 1 == facts.tokens.len() || facts.tokens[i + 1].line > dot.line ||
-                facts.tokens[i + 1].kind == 20 || facts.tokens[i + 1].kind == 18 || facts.tokens[i + 1].kind == 24) {
+            if dot.kind == lspTokenId(LspTokenKind.Dot) && (i + 1 == facts.tokens.len() || facts.tokens[i + 1].line > dot.line ||
+                facts.tokens[i + 1].kind == lspTokenId(LspTokenKind.CloseBrace) || facts.tokens[i + 1].kind == lspTokenId(LspTokenKind.CloseParen) || facts.tokens[i + 1].kind == lspTokenId(LspTokenKind.Semicolon)) {
                 let first = Receiver.first(facts, i)
-                if first >= 0 && (first == 0 || (facts.tokens[first - 1].kind != 7 && facts.tokens[first - 1].kind != 6)) {
+                if first >= 0 && (first == 0 || (facts.tokens[first - 1].kind != lspTokenId(LspTokenKind.Import) && facts.tokens[first - 1].kind != lspTokenId(LspTokenKind.Package))) {
                     let repaired = textBytes(facts.source + Receiver.closing(facts) + facts.analysisHeaders)
                     repaired[dot.start] = 32
                     let result = AnalysisResult()
@@ -116,8 +118,8 @@ class CompilerAnalysis {
                     // A plain inferred binding already gives the exact type
                     // of its entire RHS. Reuse it for the following request.
                     var bindingStart = -1
-                    if first >= 3 && facts.tokens[first - 1].kind == 27 &&
-                        (facts.tokens[first - 3].kind == 11 || facts.tokens[first - 3].kind == 12) {
+                    if first >= 3 && facts.tokens[first - 1].kind == lspTokenId(LspTokenKind.Assign) &&
+                        (facts.tokens[first - 3].kind == lspTokenId(LspTokenKind.Let) || facts.tokens[first - 3].kind == lspTokenId(LspTokenKind.Var)) {
                         bindingStart = facts.tokens[first - 3].start
                         let inferred = Receiver.localType(result.types, facts.tokens[first - 2].start)
                         if inferred != "" {
