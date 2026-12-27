@@ -1,5 +1,10 @@
 package mois.lsp
 
+import mois.lsp.Access
+import mois.lsp.Facts
+import mois.lsp.Moidoc
+import mois.lsp.Strings
+
 // One walk records declarations, scopes and identifier uses. A second step
 // resolves uses once every declaration in the file is known, so a method can
 // see a field declared below it. Resolution is lexical and file-local, which
@@ -81,6 +86,7 @@ class Binder {
         index = header
         let symbol = addSymbol(typeKind, lspTokenText(facts, name), name.start, name.length, keyword.start, currentOwner())
         symbol.isPrivate = modifier(at, 61)
+        symbol.projectLocal = typeKind == 5 && modifier(at, 10) == false
         symbol.detail = detailUntil(keyword.start, index)
         symbol.doc = leadingDoc(keyword.start)
         if kindAt(index) != 19 {

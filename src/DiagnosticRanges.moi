@@ -1,6 +1,9 @@
 package mois.lsp
 
-import mois.compiler.analysis.result
+import mois.lsp.Access
+import mois.lsp.AnalysisResult
+import mois.lsp.Facts
+import mois.lsp.Strings
 
 // Keep all ranges in UTF-8 bytes until Protocol converts them to UTF-16.
 class DiagnosticRanges {

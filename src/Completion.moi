@@ -1,5 +1,11 @@
 package mois.lsp
 
+import mois.lsp.Access
+import mois.lsp.Facts
+import mois.lsp.Lexer
+import mois.lsp.Query
+import mois.lsp.Strings
+
 func lspItemAt(rows: CompletionItem[], index: int): CompletionItem { return rows[index] }
 
 // One request owns the selection and the ranking. No syntax references escape

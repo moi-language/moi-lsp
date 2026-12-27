@@ -1,5 +1,12 @@
 package mois.lsp
 
+import mois.lsp.Access
+import mois.lsp.Json
+import mois.lsp.Protocol
+import mois.lsp.Server
+import mois.lsp.Strings
+import mois.lsp.Transport
+
 // The list contains only declaration identities. Resolve uses the same bound
 // targets as document highlights, without matching names in unrelated scopes.
 class ReferenceLens {

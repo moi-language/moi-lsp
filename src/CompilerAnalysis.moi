@@ -1,7 +1,12 @@
 package mois.lsp
 
-import mois.compiler.analysis
-import mois.compiler.analysis.result
+import mois.lsp.Access
+import mois.lsp.AnalysisApi
+import mois.lsp.AnalysisResult
+import mois.lsp.DiagnosticRanges
+import mois.lsp.Facts
+import mois.lsp.Receiver
+import mois.lsp.Strings
 
 // Join compiler and editor records by source span. The local binder also
 // retains members and incomplete constructs omitted by the frontend.

@@ -1,5 +1,10 @@
 package mois.lsp
 
+import mois.lsp.Facts
+import mois.lsp.Json
+import mois.lsp.Query
+import mois.lsp.Server
+
 // Accessors keep the collection as owner when binding a projected object.
 func lspSymbolAt(rows: Symbol[], index: int): Symbol { return rows[index] }
 func lspLocalAt(rows: Local[], index: int): Local { return rows[index] }

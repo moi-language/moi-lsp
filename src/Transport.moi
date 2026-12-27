@@ -1,5 +1,8 @@
 package mois.lsp
 
+import moilang.library.io.Console
+import mois.lsp.Strings
+
 // The native host returns one available chunk per read. Preserve any
 // following frames and consume the body by byte count, including newlines.
 class Inbox {

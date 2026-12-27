@@ -1,5 +1,10 @@
 package mois.lsp
 
+import mois.lsp.Access
+import mois.lsp.Facts
+import mois.lsp.Strings
+import mois.lsp.TextCodec
+
 // Lexer for the Moislang subset accepted by the self-hosted compiler and the
 // v0.3.0 toolchain. Keyword ids match the analysis schema where the two
 // compilers share a word. `trait` stays distinct from `interface`.

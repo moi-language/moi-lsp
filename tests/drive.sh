@@ -359,7 +359,7 @@ func main(): int {
     change(19, local_type)
     check("local type wins", not fixes(local_type, "IntMap()") and
           "additionalTextEdits" not in complete_after(local_type, "let t = IntM")["IntMap"])
-    # Opening a compiler source must not make it an import candidate.
+    # Unmarked classes are project-local even in an open compiler source.
     internal = "file:///tmp/InternalTool.moi"
     notify("textDocument/didOpen", {"textDocument": {
         "uri": internal, "version": 1,
@@ -376,18 +376,21 @@ func main(): int {
     suggestion = complete_after(trait, "Reada")["Readable"]
     check("builtin trait", suggestion["kind"] == 8 and
           fixes(trait, "Readable")[0]["edit"]["changes"][uri] == suggestion["additionalTextEdits"])
-    for version, hidden in enumerate(("mois.compiler", "mois.compiler.analysis",
-                                      "mois.compiler.analysis.AnalysisApi"), 26):
-        api = "package demo\nimport " + hidden + "\nfunc main(): int { return 0 }\n"
+    notify("textDocument/didChange", {"textDocument": {"uri": internal, "version": 2},
+        "contentChanges": [{"text": "package mois.compiler.analysis\npublic class AnalysisApi { public method analyze(): int { return 0 } }\n"}]})
+    read_message()
+    consumer = "package demo\nfunc main(): int { return AnalysisApi() }\n"
+    change(26, consumer)
+    check("public compiler class import suggestion", "AnalysisApi" in complete_after(consumer, "return Analy")
+          and bool(fixes(consumer, "AnalysisApi")))
+    for version, path in enumerate(("mois.compiler", "mois.compiler.analysis",
+                                    "mois.compiler.analysis.AnalysisApi"), 27):
+        api = "package demo\nimport " + path + "\nfunc main(): int { return 0 }\n"
         errors = change(version, api)
-        check("reserved import " + hidden, len(errors) == 1 and errors[0]["code"] == 4028 and
-              errors[0]["range"] == span(api, hidden) and "moilang.library" in errors[0]["message"])
-    partial = "package demo\nimport mois.compiler.ana\n"
-    change(29, partial)
-    check("hide compiler package paths", not complete_after(partial, "compiler.ana"))
+        check("ordinary import " + path, not errors)
     use = api.replace("return 0", "let api = AnalysisApi()\n return api.analyze()")
     change(30, use)
-    check("hide internal methods", "analyze" not in complete_after(use, "api."))
+    check("public compiler methods", "analyze" in complete_after(use, "api."))
     fuzzy = "package demo\nfunc main(): int { return InMp }\n"
     change(31, fuzzy)
     check("abbreviated public import", "IntMap" in complete_after(fuzzy, "InMp"))

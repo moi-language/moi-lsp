@@ -13,49 +13,35 @@ version=$(scripts/version)
 mkdir -p build
 stage=$(mktemp -d "$root/build/server.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
-mkdir -p "$stage/bootstrap/runtime"
-while read -r file; do
-    cp "$compiler/$file" "$stage/$file"
-done < "$compiler/bootstrap/runtime-modules.list"
+mkdir -p "$stage/bootstrap"
+cp -R "$compiler/bootstrap/runtime" "$stage/bootstrap/"
 cp "$compiler/bootstrap/runtime-modules.list" "$stage/bootstrap/"
-cp runtime/Stdin.moi "$stage/bootstrap/runtime/"
-printf '\nbootstrap/runtime/Stdin.moi\n' >> "$stage/bootstrap/runtime-modules.list"
 # Stage the streaming hook in the private runtime copy. Fail if the host
 # interface has changed instead of silently producing a blocking server.
 awk '/let text = Host.readFile\(path\)/ {
     print "        if LspInput.isStream(path) { return LspInput.readChunk() }"
     changes++
 } {print} END {if (changes != 1) exit 1}' "$compiler/bootstrap/runtime/Host.moi" > "$stage/bootstrap/runtime/Host.moi"
-{
+sed '/^package /d' runtime/Stdin.moi >> "$stage/bootstrap/runtime/Host.moi"
+cp moislang.properties "$stage/"
+cp -R src "$stage/"
+scripts/stage-analysis "$compiler" "$stage/src"
+printf 'package mois.lsp\nfunc serverVersion(): string { return "%s" }\n' "$version" > "$stage/src/Version.moi"
+(
+    cd "$compiler/bootstrap"
     echo 'package mois.lsp'
-    echo 'import moilang.library.io.Console'
-    echo 'import moilang.library.runtime.Runtime'
-    printf 'func serverVersion(): string { return "%s" }\n' "$version"
-    while IFS='|' read -r source role third fourth; do
-        if [ "$third" = native ] || [ "$fourth" = native ]; then
-            # Link the analysis pipeline only. No compiler driver, CLI, VM
-            # executor, project commands or native backend in the server.
-            case "$source" in
-                */core/*|*/ir/*|*/analysis/result/*|*/analysis/AnalysisApi.moi|*/diagnostics/*|*/frontend/*|*/codegen/*|*/semantic/*|*/pipeline/*|*/runtime/Runtime.moi|*/vm/VmText.moi) ;;
-                *) continue ;;
-            esac
-            sed '/^package /d; /^import /d' "$compiler/$source"
-            echo
-        fi
-    done < "$compiler/bootstrap/compiler-modules.list"
-    sed '/^package /d; /^import /d' src/*.moi
-    (
-        cd "$compiler/bootstrap"
-        find library -type f -name '*.moi' | LC_ALL=C sort > "$stage/library.list"
-        # Compiler sources above are linked privately, never exported to applications.
-        set --
-        while IFS= read -r file; do set -- "$@" "$file"; done < "$stage/library.list"
-        test "$#" -gt 0
-        awk -f "$root/scripts/library-index.awk" "$@"
-    )
-} > "$stage/server.moi"
+    # Completion metadata is independent of compiler source discovery.
+    find library -type f -name '*.moi' | LC_ALL=C sort | awk -f "$root/scripts/library-index.awk"
+) > "$stage/src/LibraryIndex.moi"
 cd "$stage"
-"$tool" server.moi server.s native
+unset MOIS_MODULE_MANIFEST
+export MOIL_RUNTIME_ROOT="$stage"
+entry=${BOOTSTRAP_ENTRY:-mois.lsp.Main}
+if [ "${1:-}" = --index ]; then
+    "$tool" index "$entry"
+    exit
+fi
+"$tool" build "$entry" --emit-asm aarch64-apple-darwin -o server.s
 as -arch arm64 server.s -o server.o
 sdk=$(xcrun --show-sdk-version)
 ld -arch arm64 -platform_version macos "$sdk" "$sdk" -syslibroot "$(xcrun --show-sdk-path)" -lSystem -e _main server.o -o mois-lsp
@@ -63,3 +49,4 @@ ld -arch arm64 -platform_version macos "$sdk" "$sdk" -syslibroot "$(xcrun --show
 cp "$compiler/NOTICE" "$root/build/MOIL-NOTICE"
 cp "$compiler/bootstrap/NOTICE" "$root/build/BOOTSTRAP-NOTICE"
 mv mois-lsp "$root/build/mois-lsp"
+printf '%s\n' "$entry" > "$root/build/mois-lsp.entry"

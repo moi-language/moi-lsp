@@ -1,0 +1,35 @@
+#!/bin/sh
+# Expose the compiler's analysis packages as private, file-importable modules.
+# The Darwin preview cannot enumerate package directories. Package imports
+# select all declarations, so keep each package together in its own file.
+set -eu
+out=$2
+cd "$1/bootstrap/src"
+module() {
+    name=$1
+    shift
+    {
+        echo 'package mois.lsp'
+        sed -n '/^import /p' "$@" | sed '
+            s/^import mois\.compiler\.analysis\.result.*/import mois.lsp.AnalysisResult/
+            s/^import mois\.compiler\.\([^.]*\).*/import mois.lsp.Analyzer_\1/
+        ' | LC_ALL=C sort -u
+        for source do
+            # The pinned preview still rejects a namespace in its single-file
+            # parser. Keep only the retired builtin check, as in current Moil.
+            sed '/^package /d; /^import /d; s/if retired || second < token && isWord(.*$/if retired {/' "$source"
+            echo
+        done
+    } > "$out/$name.moi"
+}
+module AnalysisApi analysis/AnalysisApi.moi
+module AnalysisResult analysis/result/*.moi
+# Only the native text helpers are needed from the VM and host packages.
+module Analyzer_vm vm/VmText.moi
+module Analyzer_runtime runtime/Runtime.moi
+for dir in */; do
+    case "$dir" in analysis/|runtime/|vm/) continue;; esac
+    set -- "$dir"*.moi
+    [ -f "$1" ] || continue
+    module "Analyzer_${dir%/}" "$@"
+done

@@ -1,6 +1,27 @@
 package mois.lsp
 
 import moilang.library.runtime.Runtime
+import mois.lsp.Access
+import mois.lsp.Binder
+import mois.lsp.CompilerAnalysis
+import mois.lsp.Completion
+import mois.lsp.DeepCompletion
+import mois.lsp.Facts
+import mois.lsp.Json
+import mois.lsp.Lexer
+import mois.lsp.Library
+import mois.lsp.Moidoc
+import mois.lsp.Protocol
+import mois.lsp.Query
+import mois.lsp.ReferenceLens
+import mois.lsp.Strings
+import mois.lsp.TextCodec
+import mois.lsp.Transport
+
+func analyzeText(text: string): FileFacts {
+    let server = Server()
+    return server.analyze(text)
+}
 
 class Document {
     public var uri: string = ""
@@ -8,7 +29,6 @@ class Document {
     public var version: int = 0
     public var opened: bool = false
     public var dependencies: string = ""
-    public var indexedSiblings: bool = false
     public var facts: FileFacts = FileFacts()
 }
 
@@ -194,8 +214,25 @@ class Server {
         updateBuffer(current, doc.find("text").text)
     }
 
-    private method updateBuffer(document: Document, text: string): unit {
+    private method analyzeFile(path: string, text: string): FileFacts {
         let facts = analyze(text)
+        var folder = path
+        var level = 0
+        while level < 32 {
+            let slash = lspLastIndex(folder, "/")
+            if slash <= 0 { break }
+            folder = lspSlice(folder, 0, slash)
+            if Runtime.fileExists(joinPath(folder, "moislang.properties")) {
+                facts.projectRoot = folder
+                break
+            }
+            level = level + 1
+        }
+        return facts
+    }
+
+    private method updateBuffer(document: Document, text: string): unit {
+        let facts = analyzeFile(document.path, text)
         document.facts = facts
         loadSiblings(document)
         CompilerAnalysis.apply(facts, document.uri, declarations(document))
@@ -211,7 +248,7 @@ class Server {
         document.uri = uri
         document.path = path
         document.version = version
-        document.facts = analyze(text)
+        document.facts = analyzeFile(path, text)
         documents.push(document)
     }
 
@@ -685,7 +722,7 @@ class Server {
             let other = lspDocumentAt(documents, docIndex)
             let packageName = other.facts.packageName
             let importPath = sourceImportPath(other)
-            if other.uri != document.uri && packageName != "" && importPath != "" && Library.internal(packageName) == false && packageName != document.facts.packageName && imported(document, packageName) == false && imported(document, importPath) == false && hasTop(other, name) {
+            if other.uri != document.uri && packageName != "" && importPath != "" && Library.internal(packageName) == false && packageName != document.facts.packageName && imported(document, packageName) == false && imported(document, importPath) == false && visibleTop(document, other, name) {
                 writeImportAction(writer, document, importPath, preferred)
                 preferred = false
             }
@@ -719,6 +756,16 @@ class Server {
         writer.endObject()
         writer.endObject()
         writer.endObject()
+    }
+
+    private method visibleTop(origin: Document, other: Document, name: string): bool {
+        var index = 0
+        while index < other.facts.symbols.len() {
+            let symbol = lspSymbolAt(other.facts.symbols, index)
+            if symbol.owner < 0 && symbol.name == name && Library.visible(origin.facts, other.facts, symbol) { return true }
+            index = index + 1
+        }
+        return false
     }
 
     private method hasTop(document: Document, name: string): bool {
@@ -819,7 +866,7 @@ class Server {
             } else if lspEnds(path, ".moi") {
                 let found = find(uri)
                 if found >= 0 {
-                    documents[found].facts = analyze(Runtime.readText(path))
+                    documents[found].facts = analyzeFile(path, Runtime.readText(path))
                     publish(documents[found])
                 } else {
                     openPath(path, uri, 1)
@@ -974,28 +1021,36 @@ class Server {
         }
     }
 
-    // The Darwin runtime cannot enumerate directories. Resolve conventional
-    // Type.moi siblings on demand, keeping open buffers authoritative.
+    // File imports can expose several types whose names differ from the
+    // filename. Register each document before following edges to stop cycles.
+    private method loadFileImports(document: Document, dir: string): unit {
+        let prefix = document.facts.packageName + "."
+        var index = 0
+        while index < document.facts.imports.len() {
+            let dependency = document.facts.imports[index].path
+            index = index + 1
+            if lspStarts(dependency, prefix) == false { continue }
+            let name = lspSlice(dependency, lspSize(prefix), lspSize(dependency))
+            if name == "" || lspContains(name, ".") { continue }
+            loadSibling(dir, name)
+        }
+    }
+
+    private method loadSibling(dir: string, name: string): unit {
+        let path = dir + name + ".moi"
+        let uri = pathToUri(path)
+        if find(uri) >= 0 || Runtime.fileExists(path) == false { return }
+        openPath(path, uri, 0)
+        let loaded = find(uri)
+        if loaded >= 0 { loadFileImports(lspDocumentAt(documents, loaded), dir) }
+    }
+
+    // Also resolve conventional Type.moi siblings in incomplete buffers.
     private method loadSiblings(document: Document): unit {
         if root == "" || lspStarts(document.uri, "file://") == false || lspStarts(document.path, joinPath(root, "")) == false { return }
         let dir = lspSlice(document.path, 0, lspLastIndex(document.path, "/") + 1)
+        loadFileImports(document, dir)
         var i = 0
-        if document.indexedSiblings == false {
-            document.indexedSiblings = true
-            let manifest = dir + "mois.sources"
-            if Runtime.fileExists(manifest) {
-                let files = TextCodec.split(Runtime.readText(manifest), "\n")
-                var file = 0
-                while file < files.len() {
-                    let name = lspTrim(files[file])
-                    if lspEnds(name, ".moi") && lspContains(name, "/") == false && lspContains(name, "\\") == false {
-                        let path = dir + name
-                        if Runtime.fileExists(path) { openPath(path, pathToUri(path), 0) }
-                    }
-                    file = file + 1
-                }
-            }
-        }
         var attempts = 0
         var checked: string[] = []
         while i < document.facts.uses.len() && attempts < 32 {
@@ -1008,12 +1063,8 @@ class Server {
                     continue
                 }
                 checked.push(use.name)
-                let path = dir + use.name + ".moi"
-                let uri = pathToUri(path)
-                if find(uri) < 0 {
-                    attempts = attempts + 1
-                    if Runtime.fileExists(path) { openPath(path, uri, 0) }
-                }
+                attempts = attempts + 1
+                loadSibling(dir, use.name)
             }
             i = i + 1
         }
@@ -1072,7 +1123,7 @@ class Server {
                 var index = 0
                 while index < document.facts.symbols.len() && items.len() < 200 {
                     let symbol = lspSymbolAt(document.facts.symbols, index)
-                    if symbol.owner < 0 && symbol.isPrivate == false && query.score(symbol.name, prefix) > 0 && query.hasItem(items, symbol.name) == false {
+                    if symbol.owner < 0 && Library.visible(origin.facts, document.facts, symbol) && query.score(symbol.name, prefix) > 0 && query.hasItem(items, symbol.name) == false {
                         let importPath = sourceImportPath(document)
                         var needsImport = imported(origin, document.facts.packageName) == false && imported(origin, importPath) == false
                         if symbol.kind != 1 {
@@ -1136,7 +1187,7 @@ class Server {
             var index = 0
             while index < document.facts.symbols.len() {
                 let symbol = lspSymbolAt(document.facts.symbols, index)
-                if symbol.owner < 0 && symbol.name == name {
+                if symbol.owner < 0 && symbol.name == name && (document.uri == origin.uri || Library.visible(origin.facts, document.facts, symbol)) {
                     let preferred = document.facts.packageName == origin.facts.packageName || imported(origin, document.facts.packageName)
                     if found < 0 || preferred { found = docIndex * 100000 + index }
                 }

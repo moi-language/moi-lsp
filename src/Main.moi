@@ -2,6 +2,14 @@ package mois.lsp
 
 import moilang.library.io.Console
 import moilang.library.runtime.Runtime
+import mois.lsp.Access
+import mois.lsp.Facts
+import mois.lsp.Json
+import mois.lsp.Query
+import mois.lsp.Server
+import mois.lsp.Strings
+import mois.lsp.TextCodec
+import mois.lsp.Transport
 
 func main(): int {
     if Runtime.argumentCount() > 0 && Runtime.argument(0) == "--self-test" {
@@ -10,11 +18,6 @@ func main(): int {
     let server = Server()
     server.serve()
     return server.exitCode
-}
-
-func analyzeText(text: string): FileFacts {
-    let server = Server()
-    return server.analyze(text)
 }
 
 func selfTest(): int {

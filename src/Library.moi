@@ -1,5 +1,17 @@
 package mois.lsp
 
+import mois.lsp.Access
+import mois.lsp.Completion
+import mois.lsp.DeepCompletion
+import mois.lsp.Facts
+import mois.lsp.Json
+import mois.lsp.LibraryIndex
+import mois.lsp.Protocol
+import mois.lsp.Query
+import mois.lsp.Server
+import mois.lsp.Strings
+import mois.lsp.TextCodec
+
 // Library declarations are immutable and separate from editable documents.
 // They have no file URI on machines without the toolchain sources.
 class Library {
@@ -35,8 +47,15 @@ class Library {
         modules.push(entry)
     }
 
+    public static method visible(origin: FileFacts, owner: FileFacts, symbol: Symbol): bool {
+        if symbol.isPrivate { return false }
+        if symbol.projectLocal == false { return true }
+        if origin.projectRoot == "" && owner.projectRoot == "" { return origin.packageName == owner.packageName }
+        return origin.projectRoot == owner.projectRoot
+    }
+
     public static method internal(path: string): bool {
-        return path == "builtin" || lspStarts(path, "builtin.") || path == "mois.compiler" || lspStarts(path, "mois.compiler.")
+        return path == "builtin" || lspStarts(path, "builtin.")
     }
 
     public static method loadMembers(entry: Document): unit {
@@ -170,7 +189,7 @@ func lspTypeHeaders(origin: FileFacts, other: FileFacts, documents: Document[], 
     var i = 0
     while i < other.symbols.len() {
         let symbol = lspSymbolAt(other.symbols, i)
-        if symbol.owner < 0 && symbol.isPrivate == false && (symbol.kind == 1 || symbol.kind == 5 || symbol.kind == 2 || symbol.kind == 6 || symbol.kind == 8) {
+        if symbol.owner < 0 && Library.visible(origin, other, symbol) && (symbol.kind == 1 || symbol.kind == 5 || symbol.kind == 2 || symbol.kind == 6 || symbol.kind == 8) {
             var j = 0
             while j < origin.uses.len() {
                 if origin.uses[j].name == symbol.name && origin.uses[j].targetKind == 0 {

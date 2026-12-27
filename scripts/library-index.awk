@@ -25,6 +25,10 @@ function emit() {
     print "    Library.register(modules, \"" pkg "\", \"" path "\", \"" names "\", \"" body "\", \"" deps "\")"
 }
 BEGIN {
+    if (ARGC == 1) {
+        while ((getline path < "/dev/stdin") > 0) ARGV[ARGC++] = path
+        if (ARGC == 1) exit 1
+    }
     print "func lspLibraryIndex(modules: Document[]): unit {"
     kinds["func"] = 1
     kinds["struct"] = 2

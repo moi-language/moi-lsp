@@ -1,7 +1,11 @@
 package mois.lsp
 
-import mois.compiler.analysis
-import mois.compiler.analysis.result
+import mois.lsp.AnalysisApi
+import mois.lsp.AnalysisResult
+import mois.lsp.Completion
+import mois.lsp.Facts
+import mois.lsp.Query
+import mois.lsp.Strings
 
 // Walk the actual tokens, so dots, commas and brackets inside literals or
 // nested calls do not change which expression owns the selector.
