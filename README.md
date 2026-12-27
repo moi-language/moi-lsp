@@ -188,6 +188,15 @@ func main() {
 }
 ```
 
+## Call hints and hover
+
+Enable parameter inlay hints in your editor to see names beside literal arguments.
+For example, `date.minusYears(18)` shows `count:` before `18` when the parameter
+is declared as `count: int32`. The hint is editor text only. Hover over the
+method or constructor to see the resolved signature, including generic types.
+Enum hovers list the variants. A variant such as `UserError.AgeLowerThanEighteen(int)`
+keeps its declared payload type without inventing a parameter name.
+
 ## Moidoc
 
 Place a `/** ... */` block or consecutive `///` lines immediately above a declaration. Start with a short Markdown description, then put each tag on its own line. Use the parameter name from the signature.

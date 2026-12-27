@@ -73,6 +73,7 @@ class Protocol {
         writer.endObject()
         writer.endObject()
         writer.keyBool("hoverProvider", true)
+        writer.keyBool("inlayHintProvider", true)
         writer.key("completionProvider")
         writer.beginObject()
         writer.key("triggerCharacters")
