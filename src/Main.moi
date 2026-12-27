@@ -9,6 +9,7 @@ import mois.lsp.Access
 import mois.lsp.Facts
 import mois.lsp.Json
 import mois.lsp.Query
+import mois.lsp.Receiver
 import mois.lsp.Server
 import mois.lsp.Strings
 import mois.lsp.TextCodec
@@ -30,12 +31,33 @@ func selfTest(): int {
     fails = fails + testFraming()
     fails = fails + testAnalysis()
     fails = fails + testLanguageSurface()
+    fails = fails + testPostfixHighlight()
     if fails == 0 {
         Console.printline("ok")
     } else {
         Console.printline("failed " + lspInt(fails))
     }
     return fails
+}
+
+func testPostfixHighlight(): int {
+    let facts = analyzeText("func sample(): void {\nlet now = LocalDate.now()!\nlet past = now.minusYears(18)!!\nif !ok && now != past {}\n}")
+    let data = Query().semanticData(facts)
+    var i = 0
+    var operators = 0
+    var methods = 0
+    var keywords = 0
+    while i < data.len() {
+        if data[i + 3] == 18 { operators = operators + data[i + 2] }
+        if data[i + 3] == 12 { methods = methods + 1 }
+        if data[i + 3] == 13 { keywords = keywords + 1 }
+        i = i + 5
+    }
+    if operators != 6 || methods != 2 || keywords != 4 { return lspFail("postfix semantic tokens " + lspInt(operators) + " methods " + lspInt(methods) + " keywords " + lspInt(keywords)) }
+    let chain = analyzeText("LocalDate.now()!.minusYears(18)!!.compareTo(date)")
+    let dot = chain.tokenBefore(lspIndex(chain.source, "compareTo"))
+    if Receiver.first(chain, dot) != 0 { return lspFail("postfix receiver") }
+    return 0
 }
 
 func testLanguageSurface(): int {

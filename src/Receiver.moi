@@ -35,11 +35,17 @@ class Receiver {
     public static method first(facts: FileFacts, dot: int): int {
         var i = dot - 1
         while i >= 0 {
-            while i >= 0 && facts.tokens[i].kind == lspTokenId(LspTokenKind.CloseBracket) {
-                i = Receiver.opening(facts, i, LspTokenKind.OpenBracket, LspTokenKind.CloseBracket)
-                if i <= 0 { return i }
+            // Walk postfix unwraps and subscripts without removing them
+            // from the expression passed to compiler inference.
+            while i >= 0 {
+                let kind = facts.tokens[i].kind
+                if kind == lspTokenId(LspTokenKind.CloseBracket) {
+                    i = Receiver.opening(facts, i, LspTokenKind.OpenBracket, LspTokenKind.CloseBracket)
+                    if i <= 0 { return i }
+                } else if kind != lspTokenId(LspTokenKind.Bang) { break }
                 i = i - 1
             }
+            if i < 0 { return -1 }
             if facts.tokens[i].kind == lspTokenId(LspTokenKind.CloseParen) {
                 let open = Receiver.opening(facts, i, LspTokenKind.OpenParen, LspTokenKind.CloseParen)
                 if open <= 0 { return open }

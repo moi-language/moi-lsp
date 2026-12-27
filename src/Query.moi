@@ -438,7 +438,7 @@ class Query {
         var index = 0
         while index < facts.tokens.len() {
             let token = lspTokenAt(facts.tokens, index)
-            let tokenType = semanticType(facts, token)
+            let tokenType = semanticType(facts, token, index)
             if tokenType >= 0 {
                 let line = facts.positionLine(token.start)
                 let character = facts.positionCharacter(token.start)
@@ -842,7 +842,8 @@ class Query {
         return found
     }
 
-    private method semanticType(facts: FileFacts, token: Token): int {
+    private method semanticType(facts: FileFacts, token: Token, index: int): int {
+        if token.kind == lspTokenId(LspTokenKind.Bang) || token.kind == lspTokenId(LspTokenKind.NotEqual) { return 18 }
         if token.kind == lspTokenId(LspTokenKind.LineComment) || token.kind == lspTokenId(LspTokenKind.BlockComment) { return 15 }
         if token.kind == lspTokenId(LspTokenKind.StringLiteral) || token.kind == lspTokenId(LspTokenKind.Character) { return 16 }
         if token.kind == lspTokenId(LspTokenKind.Integer) { return 17 }
@@ -865,6 +866,11 @@ class Query {
                 return 8
             }
         }
+        // Imported methods can lack a local symbol while the buffer is
+        // incomplete. Keep their call sites distinct from variables.
+        if index > 0 && index + 1 < facts.tokens.len() &&
+           facts.tokens[index - 1].kind == lspTokenId(LspTokenKind.Dot) &&
+           facts.tokens[index + 1].kind == lspTokenId(LspTokenKind.OpenParen) { return 12 }
         let piece = facts.tokenText(token)
         if piece != "" && lspContains("ABCDEFGHIJKLMNOPQRSTUVWXYZ", lspSlice(piece, 0, 1)) {
             return 1

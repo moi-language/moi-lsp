@@ -1713,6 +1713,33 @@ func main(): int32 {
     check("result member diagnostic", any(e["code"] == 4060 for e in errors))
     notify("textDocument/didClose", {"textDocument": {"uri": uri}})
 
+uri = "file:///postfix-highlight.moi"
+sample = """package demo
+import moilang.library.time.LocalDate
+func sample(): void {
+    let now = LocalDate.now()!
+    let past = now.minusYears(18)!!
+    if now.compareTo(past) != 0 {}
+}
+"""
+notify("textDocument/didOpen", {"textDocument": {"uri": uri, "version": 1, "text": sample}})
+legend = caps["semanticTokensProvider"]["legend"]["tokenTypes"]
+tokens = request("textDocument/semanticTokens/full", {"textDocument": {"uri": uri}})["result"]["data"]
+line = col = 0
+highlights = []
+for i in range(0, len(tokens), 5):
+    delta, char, length, kind, _ = tokens[i:i + 5]
+    line += delta
+    col = char if delta else col + char
+    highlights.append((line, sample.splitlines()[line][col:col + length], legend[kind]))
+check("postfix operators preserve member and keyword highlighting",
+      [(line, piece) for line, piece, kind in highlights if kind == "operator"] ==
+      [(3, "!"), (4, "!"), (4, "!"), (5, "!=")] and
+      (3, "now", "variable") in highlights and (3, "now", "method") in highlights and
+      (4, "let", "keyword") in highlights and (4, "minusYears", "method") in highlights and
+      (5, "if", "keyword") in highlights and (5, "compareTo", "method") in highlights)
+notify("textDocument/didClose", {"textDocument": {"uri": uri}})
+
 shutdown = request("shutdown", None)
 check("shutdown", "result" in shutdown and shutdown.get("result") is None)
 notify("exit", {})

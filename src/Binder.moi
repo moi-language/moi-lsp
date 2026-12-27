@@ -529,6 +529,9 @@ class Binder {
                 return
             }
         }
+        // An unresolved selector such as LocalDate.now() must not bind
+        // to the local being initialized by the call.
+        if use.useKind == 4 { return }
         let local = lspFindLocal(use.name, use.scope, use.start)
         if local >= 0 {
             use.targetKind = 2
