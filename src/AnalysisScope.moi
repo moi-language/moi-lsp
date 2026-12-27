@@ -1,0 +1,58 @@
+package mois.lsp
+
+import mois.lsp.AnalysisApi
+import mois.lsp.AnalysisResult
+import mois.lsp.Analyzer_pipeline
+import mois.lsp.Facts
+import mois.lsp.LibraryIndex
+import mois.lsp.SourceHeader
+
+// ProjectResolver adds these providers implicitly. Give their signatures a
+// separate module so lowering can find them without exporting them to users.
+func lspAnalyze(facts: FileFacts, source: int[], result: AnalysisResult): void {
+    var starts: int[] = []
+    var counts: int[] = []
+    var lines: int[] = []
+    let header = SourceHeader(-1, 0, 0, 0, starts, counts, lines, 0, 0)
+    header.scan(facts.bytes)
+    var support = ""
+    if header.needsNumericSupport(facts.bytes, false) { support = support + lspNumeric64() }
+    if header.needsNumericSupport(facts.bytes, true) { support = support + lspNumericWide() }
+    if support == "" && facts.coreHeaders == "" {
+        let api = AnalysisApi()
+        api.analyzeAtPath(source, facts.analysisUri, result)
+        return
+    }
+    let scope = emptyCompilerScope(false)
+    scope.addModule(0, textBytes(facts.packageName))
+    var index = 0
+    while index < facts.imports.len() {
+        scope.addImport(0, textBytes(facts.imports[index].path))
+        index = index + 1
+    }
+    // Core variants are identified by their declaring package. Preserve it
+    // for optional fields and callback signatures in the unsaved buffer.
+    var combined = source
+    if facts.coreHeaders != "" {
+        scope.projectIds.push(0)
+        scope.projectIds.push(0)
+        // Imported signatures may depend on core types that are deliberately
+        // absent from the user's imports. Resolve them only in the headers.
+        if combined.len() > facts.bytes.len() && facts.analysisHeaders != "" {
+            scope.addModule(facts.bytes.len() + 1, textBytes(facts.packageName))
+            scope.addImport(1, textBytes("moilang.library.core"))
+            scope.projectIds.push(0)
+        }
+        scope.addModule(combined.len() + 1, textBytes("moilang.library.core"))
+        combined = textBytes(bytesText(combined) + facts.coreHeaders)
+    }
+    if support != "" {
+        scope.addModule(combined.len() + 1, textBytes("moilang.library.math.primitive"))
+        combined = textBytes(bytesText(combined) + "\n" + support)
+    }
+    var image: int[] = []
+    var failure: int[] = []
+    result.reset()
+    compileScopedSource(combined, image, combined.len(), failure, 1, result, scope)
+    result.setSymbolPath(facts.analysisUri)
+}

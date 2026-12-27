@@ -11,6 +11,7 @@ module() {
     {
         echo 'package mois.lsp'
         sed -n '/^import /p' "$@" | sed '
+            /^import moilang\.library\.runtime\.Runtime$/d
             s/^import mois\.compiler\.analysis\.result.*/import mois.lsp.AnalysisResult/
             s/^import mois\.compiler\.\([^.]*\).*/import mois.lsp.Analyzer_\1/
         ' | LC_ALL=C sort -u
@@ -34,10 +35,14 @@ module() {
     } > "$out/$name.moi"
 }
 module AnalysisApi analysis/AnalysisApi.moi
+module SourceHeader project/SourceHeader.moi
 module AnalysisResult analysis/result/*.moi
 # Only the native text helpers are needed from the VM and host packages.
 module Analyzer_vm vm/VmText.moi
-module Analyzer_runtime runtime/Runtime.moi
+{
+    echo 'package mois.lsp'
+    sed -n '/^public func invalidUtf8/,$p' runtime/Runtime.moi
+} > "$out/Analyzer_runtime.moi"
 for dir in */; do
     case "$dir" in analysis/|runtime/|vm/) continue;; esac
     set -- "$dir"*.moi

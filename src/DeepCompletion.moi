@@ -133,7 +133,7 @@ class DeepCompletion {
         return i
     }
 
-    private method add(facts: FileFacts, instance: string, label: string, depth: int, calls: int, ancestors: string, documents: Document[], modules: Document[]): unit {
+    private method add(facts: FileFacts, instance: string, label: string, depth: int, calls: int, ancestors: string, documents: Document[], modules: Document[]): void {
         let owner = resolve(facts, instance, documents, modules)
         if owner < 0 { return }
         let path = CompletionPath()
@@ -164,7 +164,7 @@ class DeepCompletion {
     }
 
     // The inserted identifier is a reference, even for a computed getter.
-    public method references(facts: FileFacts, request: Completion, last: int, items: CompletionItem[], documents: Document[], modules: Document[]): unit {
+    public method references(facts: FileFacts, request: Completion, last: int, items: CompletionItem[], documents: Document[], modules: Document[]): void {
         let query = Query()
         var first = last
         if facts.tokens[last].kind == 31 || facts.tokens[last].kind == 46 {
@@ -205,7 +205,7 @@ class DeepCompletion {
             item.kind = 5
             let detail = query.memberDetail(target.symbols[target.index].detail, ty, field.detail, "")
             let result = Completion.resultType(detail)
-            if result == "" || result == "unit" { continue }
+            if result == "" || result == "void" { continue }
             var receivers = ""
             var count = 0
             if bound == false { receivers = ty + ", "; count = 1 }
@@ -228,7 +228,7 @@ class DeepCompletion {
         }
     }
 
-    public method staticMembers(facts: FileFacts, request: Completion, name: string, items: CompletionItem[], documents: Document[], modules: Document[]): unit {
+    public method staticMembers(facts: FileFacts, request: Completion, name: string, items: CompletionItem[], documents: Document[], modules: Document[]): void {
         let query = Query()
         var i = facts.locals.len() - 1
         while i >= 0 {
@@ -313,7 +313,7 @@ class DeepCompletion {
         return ty
     }
 
-    private method consider(item: CompletionItem): unit {
+    private method consider(item: CompletionItem): void {
         var i = 0
         while i < best.len() {
             if best[i].label == item.label { return }
@@ -329,7 +329,7 @@ class DeepCompletion {
         if Completion.better(item, best[worst]) { best[worst] = item }
     }
 
-    private method roots(facts: FileFacts, request: Completion, documents: Document[], modules: Document[]): unit {
+    private method roots(facts: FileFacts, request: Completion, documents: Document[], modules: Document[]): void {
         let query = Query()
         var seen = "/"
         var i = facts.locals.len() - 1
@@ -370,10 +370,10 @@ class DeepCompletion {
         return false
     }
 
-    public method search(facts: FileFacts, request: Completion, items: CompletionItem[], member: bool, instance: string, documents: Document[], modules: Document[]): unit {
+    public method search(facts: FileFacts, request: Completion, items: CompletionItem[], member: bool, instance: string, documents: Document[], modules: Document[]): void {
         let query = Query()
         contextOwner = facts.enclosingOwner(request.start)
-        let expand = request.prefix != "" || (request.expected != "" && request.expected != "unit")
+        let expand = request.prefix != "" || (request.expected != "" && request.expected != "void")
         if member { add(facts, instance, "", 0, 0, "/", documents, modules) }
         else if expand { roots(facts, request, documents, modules) }
         var cursor = 0

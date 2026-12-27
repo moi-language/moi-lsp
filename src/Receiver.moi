@@ -1,6 +1,6 @@
 package mois.lsp
 
-import mois.lsp.AnalysisApi
+import mois.lsp.AnalysisScope
 import mois.lsp.AnalysisResult
 import mois.lsp.Completion
 import mois.lsp.Facts
@@ -73,9 +73,8 @@ class Receiver {
         let name = "__moisReceiver" + lspInt(stop)
         var source = before + "let " + name + " = " + expr + "\n" + after
         source = source + Receiver.closing(facts) + facts.analysisHeaders
-        let api = AnalysisApi()
         let result = AnalysisResult()
-        api.analyzeAtPath(textBytes(source), facts.analysisUri, result)
+        lspAnalyze(facts, textBytes(source), result)
         facts.receiverType = Receiver.localType(result.types, insert + 4)
         return facts.receiverType
     }
@@ -105,7 +104,7 @@ class Receiver {
         return ""
     }
 
-    private static method operation(items: CompletionItem[], prefix: string, name: string, detail: string, replacement: string): unit {
+    private static method operation(items: CompletionItem[], prefix: string, name: string, detail: string, replacement: string): void {
         let query = Query()
         let group = query.score(name, prefix)
         if group == 0 { return }
@@ -152,7 +151,7 @@ class Receiver {
         return info
     }
 
-    public static method reflectionItems(items: CompletionItem[], prefix: string): unit {
+    public static method reflectionItems(items: CompletionItem[], prefix: string): void {
         let query = Query()
         let names = ["typeOf", "fieldsOf", "methodsOf", "annotationsOf", "implements", "sizeOf", "hasField", "get"]
         var i = 0

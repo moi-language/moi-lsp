@@ -1,6 +1,7 @@
 package mois.lsp
 
 import moilang.library.io.Console
+import moilang.library.runtime.files.Files
 import mois.lsp.Strings
 
 // The native host returns one available chunk per read. Preserve any
@@ -11,7 +12,7 @@ class Inbox {
 
     private method nextByte(): int {
         if cursor >= chunk.len() {
-            chunk = readBytes("/dev/stdin")
+            chunk = Files.readBytes("/dev/stdin")
             cursor = 0
             if chunk.len() == 0 { return -1 }
         }
@@ -63,7 +64,7 @@ class Inbox {
 }
 
 class Frames {
-    public static method write(body: string): unit {
+    public static method write(body: string): void {
         Console.print("Content-Length: ")
         Console.print(lspSize(body))
         Console.print("\r\n\r\n")

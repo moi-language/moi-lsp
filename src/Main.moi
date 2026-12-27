@@ -1,7 +1,7 @@
 package mois.lsp
 
 import moilang.library.io.Console
-import moilang.library.runtime.Runtime
+import moilang.library.runtime.process.ProcessArguments
 import mois.lsp.Access
 import mois.lsp.Facts
 import mois.lsp.Json
@@ -12,7 +12,7 @@ import mois.lsp.TextCodec
 import mois.lsp.Transport
 
 func main(): int {
-    if Runtime.argumentCount() > 0 && Runtime.argument(0) == "--self-test" {
+    if ProcessArguments.count() > 0 && ProcessArguments.at(0) == "--self-test" {
         return selfTest()
     }
     let server = Server()

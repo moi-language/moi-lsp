@@ -108,6 +108,7 @@ class ImportDecl {
 
 public class FileFacts {
     public var analysisHeaders: string = ""
+    public var coreHeaders: string = ""
     public var projectRoot: string = ""
     public var sourceDirectory: string = ""
     public var analysisUri: string = ""
@@ -130,11 +131,12 @@ public class FileFacts {
     public var packageName: string = ""
     public var packageEnd: int = 0
 
-    public method reset(text: string): unit {
+    public method reset(text: string): void {
         receiverDot = -1
         receiverType = ""
         analysisUri = ""
         analysisHeaders = ""
+        coreHeaders = ""
         semanticResponse = ""
         unicodeOffsets = []
         unicodeSizes = []
@@ -165,7 +167,7 @@ public class FileFacts {
         lineStarts.push(0)
     }
 
-    public method addToken(kind: int, start: int, length: int, line: int): unit {
+    public method addToken(kind: int, start: int, length: int, line: int): void {
         let token = Token()
         token.kind = kind
         token.start = start
@@ -174,7 +176,7 @@ public class FileFacts {
         tokens.push(token)
     }
 
-    public method error(start: int, end: int, message: string): unit {
+    public method error(start: int, end: int, message: string): void {
         if diagnostics.len() >= 100 { return }
         let item = Diagnostic()
         item.start = start

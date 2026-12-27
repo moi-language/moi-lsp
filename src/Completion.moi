@@ -18,7 +18,7 @@ class Completion {
     public var end: int = 0
     public var truncated: bool = false
 
-    public method select(facts: FileFacts, offset: int): unit {
+    public method select(facts: FileFacts, offset: int): void {
         let query = Query()
         prefix = query.prefixAt(facts, offset)
         start = offset - lspSize(prefix)
@@ -72,7 +72,7 @@ class Completion {
         return ""
     }
 
-    public method infer(facts: FileFacts, line: int, character: int, expressionStart: int): unit {
+    public method infer(facts: FileFacts, line: int, character: int, expressionStart: int): void {
         let query = Query()
         let i = facts.tokenBefore(expressionStart)
         if i < 0 { return }
@@ -110,13 +110,13 @@ class Completion {
     }
 
     public method matches(item: CompletionItem): bool {
-        if expected == "" || expected == "unit" { return false }
+        if expected == "" || expected == "void" { return false }
         var ty = item.detail
         if item.kind != 6 { ty = Completion.resultType(item.detail) }
         return canonical(ty) == canonical(expected)
     }
 
-    public method rank(item: CompletionItem): unit {
+    public method rank(item: CompletionItem): void {
         var score = 500
         if item.sortGroup == 2 { score = score - 120 }
         if item.kind == 6 { score = score + 30 }

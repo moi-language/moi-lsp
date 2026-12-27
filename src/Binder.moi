@@ -15,7 +15,7 @@ class Binder {
     public var scopes: int[] = []
     public var owners: int[] = []
 
-    public method bind(target: FileFacts): unit {
+    public method bind(target: FileFacts): void {
         facts = target
         index = 0
         scopes = []
@@ -78,7 +78,7 @@ class Binder {
         let name = tokenAt(index)
         index = index + 1
         index = skipAngles(index)
-        if typeKind == 5 && kindAt(index) == 23 {
+        if (typeKind == 5 || typeKind == 7) && kindAt(index) == 23 {
             index = skipType(index + 1)
             while kindAt(index) == 25 { index = skipType(index + 1) }
         }
@@ -144,7 +144,10 @@ class Binder {
             symbol.detail = lspTokenText(facts, name)
             symbol.doc = leadingDoc(name.start)
             index = index + 1
-            if next == 17 { index = skipBalanced(index) }
+            if next == 17 {
+                index = skipBalanced(index)
+                symbol.detail = detailUntil(name.start, index)
+            }
             symbol.rangeEnd = tokenAt(index).start
             if kindAt(index) == 25 { index = index + 1 }
             return index
@@ -463,7 +466,7 @@ class Binder {
         return index
     }
 
-    private method resolveUses(): unit {
+    private method resolveUses(): void {
         var index = 0
         while index < facts.uses.len() {
             resolveUse(facts.uses[index])
@@ -471,7 +474,7 @@ class Binder {
         }
     }
 
-    private method resolveUse(use: IdentUse): unit {
+    private method resolveUse(use: IdentUse): void {
         if use.useKind == 4 && use.receiver != "" {
             let owner = typeOfName(use.receiver, use.scope, use.start)
             let member = findMember(owner, use.name)
@@ -549,7 +552,7 @@ class Binder {
         return found
     }
 
-    private method recordCall(name: string, paren: int): unit {
+    private method recordCall(name: string, paren: int): void {
         var depth = 0
         var cursor = paren
         var close = -1
@@ -606,7 +609,7 @@ class Binder {
         return facts.symbols[facts.symbols.len() - 1]
     }
 
-    private method lspAddLocal(kind: int, name: string, token: Token, scope: int, typeName: string): unit {
+    private method lspAddLocal(kind: int, name: string, token: Token, scope: int, typeName: string): void {
         let local = Local()
         local.kind = kind
         local.name = name
@@ -631,7 +634,7 @@ class Binder {
         return id
     }
 
-    private method closeScope(id: int, end: int): unit {
+    private method closeScope(id: int, end: int): void {
         if id >= 0 && id < facts.scopes.len() {
             facts.scopes[id].end = end
         }
@@ -648,7 +651,7 @@ class Binder {
         return owners[owners.len() - 1]
     }
 
-    private method markTypeColon(at: int): unit {
+    private method markTypeColon(at: int): void {
         let colon = tokenAt(at)
         colon.typeColon = true
     }
@@ -719,6 +722,12 @@ class Binder {
 
     private method skipType(at: int): int {
         var cursor = at
+        if kindAt(cursor) == 9 && kindAt(cursor + 1) == 17 { cursor = cursor + 1 }
+        if kindAt(cursor) == 17 {
+            cursor = skipBalanced(cursor)
+            if kindAt(cursor) == 62 || kindAt(cursor) == 23 { return skipType(cursor + 1) }
+            return cursor
+        }
         var angle = 0
         var guard = 0
         while cursor < facts.tokens.len() && guard < 10000 {

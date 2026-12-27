@@ -30,7 +30,7 @@ class ReferenceLens {
         return writer.text()
     }
 
-    private static method identity(writer: JsonWriter, document: Document, index: int): unit {
+    private static method identity(writer: JsonWriter, document: Document, index: int): void {
         writer.beginObject()
         writer.key("textDocument")
         writer.beginObject()
@@ -42,7 +42,7 @@ class ReferenceLens {
         writer.endObject()
     }
 
-    public static method resolve(id: JsonValue, document: Document, data: JsonValue, show: bool): unit {
+    public static method resolve(id: JsonValue, document: Document, data: JsonValue, show: bool): void {
         let index = data.find("index").number
         if data.find("index").kind != 2 || data.find("version").kind != 2 {
             Frames.write(Protocol.error(id, -32602, "Missing reference lens data"))

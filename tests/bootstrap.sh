@@ -9,8 +9,8 @@ work=$(mktemp -d "$PWD/build/imports.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 unset MOIS_MODULE_MANIFEST
 scripts/build-server --index > "$work/exports"
-grep -q '^export mois.lsp.Server src/Server.moi$' "$work/exports"
-grep -q '^export mois.lsp.AnalysisApi src/AnalysisApi.moi$' "$work/exports"
+grep -q '^export mois.lsp.FileFacts src/Facts.moi$' "$work/exports"
+grep -q '^export mois.lsp.DeclarationSymbol src/AnalysisResult.moi$' "$work/exports"
 if grep -Eq 'Analyzer_(project|app|backend)\.moi' "$work/exports"; then
     echo 'Unexpected compiler driver in server imports' >&2
     exit 1
@@ -30,7 +30,7 @@ func value(): int { return Leaf().value() }
 MOI
 cat > src/nested/Leaf.moi <<'MOI'
 package mois.lsp.nested
-class Leaf { public method value(): int { return 42 } }
+public class Leaf { public method value(): int { return 42 } }
 MOI
 cat > src/Unused.moi <<'MOI'
 package mois.lsp

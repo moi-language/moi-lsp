@@ -107,7 +107,7 @@ class Moidoc {
         return lspTrim(result)
     }
 
-    public static method write(writer: JsonWriter, raw: string, parameter: string): unit {
+    public static method write(writer: JsonWriter, raw: string, parameter: string): void {
         let text = Moidoc.render(raw, parameter)
         if text == "" { return }
         writer.key("documentation")

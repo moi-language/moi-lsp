@@ -43,14 +43,6 @@ class Query {
     public var documents: Document[] = []
     public var modules: Document[] = []
 
-    private method byteReader(): SourceSpan {
-        let result = SourceSpan()
-        result.found = true
-        result.label = "func readBytes(path: string): int32[]"
-        result.doc = "Reads a file as an array of bytes.\n@param path File path to read."
-        return result
-    }
-
     // Resolve only visible declarations. An ambiguous import has no reliable documentation.
     private method imported(facts: FileFacts, use: IdentUse, args: string, calling: bool): SourceSpan {
         let declared = importedMember(facts, use, args, calling)
@@ -70,7 +62,6 @@ class Query {
         let angle = lspIndex(name, "<")
         if angle >= 0 { name = lspSlice(name, 0, angle) }
         if findTop(facts, name) >= 0 { return result }
-        if use.receiver == "" && name == "readBytes" { return byteReader() }
         let selected = DeepCompletion.preferred(facts, name, documents, modules)
         if selected < 0 { return result }
         var entry = Document()
@@ -102,7 +93,6 @@ class Query {
         let symbol = lspSymbolAt(entry.facts.symbols, index)
         result.label = memberDetail(entry.facts.symbols[owner].detail, instance, symbol.detail, args)
         if symbol.isConstructor { result.label = name + args + lspSlice(result.label, lspIndex(result.label, "("), lspSize(result.label)) }
-        if entry.path == "moilang.library.runtime.Runtime" && use.name == "argument" { result.label = "Runtime.argument(index: int | string): string" }
         result.doc = symbol.doc
         result.found = true
         return result
@@ -223,6 +213,10 @@ class Query {
                 if use.targetKind == 1 { symbol = use.targetIndex }
                 if symbol >= 0 && facts.symbols[symbol].kind == 5 {
                     let ctor = facts.constructorOf(symbol)
+                    if ctor >= 0 && facts.symbols[ctor].isPrivate && facts.enclosingOwner(offset) != symbol {
+                        index = index + 1
+                        continue
+                    }
                     if ctor >= 0 { symbol = ctor }
                 }
                 span.doc = ""
@@ -295,7 +289,7 @@ class Query {
                 }
             } else {
                 if typeContext(facts, offset, prefix) {
-                    addWords("int int8 int16 int32 int64 uint8 uint16 uint32 uint64 string bool unit", prefix, 25, "type", items)
+                    addWords("int int8 int16 int32 int64 uint8 uint16 uint32 uint64 string bool void", prefix, 25, "type", items)
                 } else {
                     addKeywords(prefix, items)
                     let before = facts.tokenBefore(offset)
@@ -306,11 +300,6 @@ class Query {
                 }
                 addVisible(facts, prefix, request.start, items)
                 if typeContext(facts, offset, prefix) == false {
-                    if hasItem(items, "readBytes") == false && score("readBytes", prefix) > 0 {
-                        let reader = byteReader()
-                        addWords("readBytes", prefix, 3, reader.label, items)
-                        items[items.len() - 1].doc = reader.doc
-                    }
                     request.infer(facts, line, character, request.start)
                     deep.search(facts, request, items, false, "", documents, modules)
                 }
@@ -676,7 +665,7 @@ class Query {
         return local.name != "_" && offset > local.initializerEnd && visible(facts, local, offset)
     }
 
-    private method addVisible(facts: FileFacts, prefix: string, offset: int, items: CompletionItem[]): unit {
+    private method addVisible(facts: FileFacts, prefix: string, offset: int, items: CompletionItem[]): void {
         var index = facts.locals.len() - 1
         while index >= 0 {
             let local = lspLocalAt(facts.locals, index)
@@ -701,12 +690,12 @@ class Query {
         }
     }
 
-    private method addKeywords(prefix: string, items: CompletionItem[]): unit {
+    private method addKeywords(prefix: string, items: CompletionItem[]): void {
         let words = "package import func method struct class enum trait interface public private static let var return if else while for match break continue null true false async await pulsar defer in comptime"
         addWords(words, prefix, 14, "keyword", items)
     }
 
-    private method addWords(words: string, prefix: string, kind: int, detail: string, items: CompletionItem[]): unit {
+    private method addWords(words: string, prefix: string, kind: int, detail: string, items: CompletionItem[]): void {
         let parts = TextCodec.split(words, " ")
         var index = 0
         while index < parts.len() {
@@ -868,7 +857,7 @@ class MemberTypes {
         return []
     }
 
-    public method bind(declaration: string, instance: string): unit {
+    public method bind(declaration: string, instance: string): void {
         let keys = arguments(declaration)
         let args = arguments(instance)
         var i = 0

@@ -11,7 +11,7 @@ class Protocol {
         return serverVersion()
     }
 
-    public static method writeRange(writer: JsonWriter, facts: FileFacts, start: int, end: int): unit {
+    public static method writeRange(writer: JsonWriter, facts: FileFacts, start: int, end: int): void {
         writer.beginObject()
         writer.key("start")
         Protocol.writePosition(writer, facts, start)
@@ -20,7 +20,7 @@ class Protocol {
         writer.endObject()
     }
 
-    public static method writePosition(writer: JsonWriter, facts: FileFacts, offset: int): unit {
+    public static method writePosition(writer: JsonWriter, facts: FileFacts, offset: int): void {
         writer.beginObject()
         writer.keyInt("line", facts.positionLine(offset))
         writer.keyInt("character", facts.positionCharacter(offset))
@@ -129,7 +129,7 @@ class Protocol {
         return writer.text()
     }
 
-    public static method tokenTypes(writer: JsonWriter): unit {
+    public static method tokenTypes(writer: JsonWriter): void {
         writer.beginArray()
         writer.stringValue("namespace")
         writer.stringValue("type")

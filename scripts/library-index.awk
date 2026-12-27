@@ -11,7 +11,7 @@ function quoted(line,    i,c,out) {
 }
 function closeType() {
     if (inType) body = body "}\\n"
-    inType = contract = 0
+    inType = contract = variants = 0
 }
 function record(kind, name) {
     sub(/[^[:alnum:]_].*/, "", name)
@@ -21,15 +21,24 @@ function emit() {
     closeType()
     if (!body) return
     if (!pkg) exit 1
+    # Compiler helpers participate in lowering but are never user imports.
+    if (pkg == "moilang.library.math.primitive" && (file == "Numeric64" || file == "NumericWide")) {
+        helpers[file] = body
+        return
+    }
+    if (count % 30 == 0) {
+        if (count) print "}"
+        print "func lspLibraryPage" (++pages) "(modules: Document[]): void {"
+    }
+    count++
     path = pkg "." file
-    print "    Library.register(modules, \"" pkg "\", \"" path "\", \"" names "\", \"" body "\", \"" deps "\")"
+    print "    Library.register(modules, \"" pkg "\", \"" path "\", \"" names "\", \"" body bindings "\", \"" deps "\")"
 }
 BEGIN {
     if (ARGC == 1) {
         while ((getline path < "/dev/stdin") > 0) ARGV[ARGC++] = path
         if (ARGC == 1) exit 1
     }
-    print "func lspLibraryIndex(modules: Document[]): unit {"
     kinds["func"] = 1
     kinds["struct"] = 2
     kinds["class"] = 5
@@ -39,12 +48,13 @@ BEGIN {
 }
 FNR == 1 {
     if (NR > 1) emit()
-    body = pkg = names = pending = deps = ""
+    body = pkg = names = pending = deps = owner = bindings = ""
     block = 0
     file = FILENAME
-    sub(/^.*\//, "", file)
+    sub(/^.*[\/\\]/, "", file)
     sub(/\.moi$/, "", file)
 }
+{ sub(/\r$/, "") }
 block || /^[ \t]*\/\/[ \t]*@/ || /^[ \t]*\/\/\// || /^[ \t]*\/\*\*/ {
     if (!block && $0 ~ /^[ \t]*\/\*\*/) block = 1
     pending = pending quoted($0)
@@ -56,30 +66,71 @@ block || /^[ \t]*\/\/[ \t]*@/ || /^[ \t]*\/\/\// || /^[ \t]*\/\*\*/ {
 /^import moilang[.]library[.]/ { deps = deps "/" $2 "/" }
 /^(public )?(class|struct|trait|interface|enum|func) / {
     closeType()
+    if ($1 == "class" && !(pkg == "moilang.library.math.primitive" && (file == "Numeric64" || file == "NumericWide"))) { owner = ""; next }
     sub(/^public /, "")
+    enumLine = $0
     sub(/[ \t]*\{.*/, "")
     if ($1 == "func" && $2 ~ /^main\(/) next
     record(kinds[$1], $2)
     if ($1 == "func") {
-        body = body doc $0 " {}\\n"
+        body = body doc quoted($0 " {}")
+        owner = ""
     } else {
-        body = body doc $0 " {\\n"
+        body = body doc quoted($0 " {")
+        owner = $2
+        sub(/[^[:alnum:]_].*/, "", owner)
         inType = 1
         contract = ($1 == "trait" || $1 == "interface")
+        variants = ($1 == "enum")
+        if (variants && enumLine ~ /\{/) {
+            sub(/^[^{]*\{[ \t]*/, "", enumLine)
+            sub(/\}.*/, "", enumLine)
+            if (enumLine != "") body = body quoted(enumLine)
+        }
     }
     next
 }
 /^}/ { closeType() }
+# A separate impl contributes public methods to its owner. Keep an empty
+# implementation header as evidence of the contract for compiler analysis.
+/^impl .* for / {
+    closeType()
+    declaration = $0
+    sub(/[ \t]*\{.*/, "", declaration)
+    target = declaration
+    sub(/^.* for /, "", target)
+    sub(/[^[:alnum:]_].*/, "", target)
+    if (target == owner) {
+        bindings = bindings quoted(declaration " {}")
+        if ($0 !~ /\}/ && sub(/}\\n$/, "", body)) inType = 1
+    }
+    next
+}
+variants && /^    [[:alpha:]_][[:alnum:]_]*(\([^{}]*\))?,?[ \t]*(\/\/.*)?$/ {
+    sub(/[ \t]*\/\/.*/, "")
+    body = body doc quoted($0)
+    next
+}
+inType && /^[ \t]+private[ \t]+constructor[ \t]*\(/ {
+    sub(/[ \t]*\{.*/, "")
+    body = body quoted($0 " {}")
+    next
+}
 inType && /^[ \t]+public[ \t]+((var|let)[ \t]+|[[:alnum:]_]+[ \t]*:)/ {
     sub(/[ \t]*=.*/, "")
     sub(/[ \t]*\/\/.*/, "")
-    body = body doc $0 "\\n"
+    body = body doc quoted($0)
 }
-inType && (/^[ \t]+public[ \t]+(constructor[ \t]*\(|((static|async|pulsar|override)[ \t]+)*(method|func)[ \t]+)/ || (contract && /^[ \t]+(method|func)[ \t]+/)) {
+inType && (/^[ \t]+public[ \t]+(constructor[ \t]*\(|((static|pulsar|override)[ \t]+)*(method|func)[ \t]+)/ || (contract && /^[ \t]+(method|func)[ \t]+/)) {
     sub(/[ \t]*\{.*/, "")
-    body = body doc $0 (contract ? "" : " {}") "\\n"
+    body = body doc quoted($0 (contract ? "" : " {}"))
 }
 END {
     emit()
+    if (count) print "}"
+    print "func lspLibraryIndex(modules: Document[]): void {"
+    for (page = 1; page <= pages; page++) print "    lspLibraryPage" page "(modules)"
     print "}"
+    print "func lspNumeric64(): string { return \"" helpers["Numeric64"] "\" }"
+    print "func lspNumericWide(): string { return \"" helpers["NumericWide"] "\" }"
 }
