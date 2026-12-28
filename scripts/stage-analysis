@@ -28,7 +28,7 @@ module() {
                 }
                 /if cx.error_phase == 44 { code = 4028 }/d
                 /if code == 4028 { return "mois.compiler is internal/d
-                /if cx.error_phase == 44 { Console.print("error\[MOISL4028\]/d
+                /if cx.error_phase == 44 { Console.print("error\[MOIS*L4028\]/d
             ' "$source"
             echo
         done

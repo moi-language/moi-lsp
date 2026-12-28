@@ -15,7 +15,8 @@ if grep -Eq 'Analyzer_(project|app|backend)\.moi' "$work/exports"; then
     echo 'Unexpected compiler driver in server imports' >&2
     exit 1
 fi
-cp moislang.properties "$work/"
+cp moilang.properties "$work/"
+cp moilang.properties "$work/moislang.properties"
 cd "$work"
 mkdir -p src/nested
 cat > src/Main.moi <<'MOI'

@@ -12,9 +12,9 @@ fetch() {
     mkdir "$work/$3"
     tar -xzf "$work/archive" --strip-components 1 -C "$work/$3"
 }
-fetch https://codeload.github.com/moislang/moil/tar.gz/8a1770bdc1ce82304ba2e3c2614f3609f4b635dc \
+fetch https://codeload.github.com/moi-language/moil/tar.gz/8a1770bdc1ce82304ba2e3c2614f3609f4b635dc \
     f7e5ee55633a283c543be031c3475563a1d0649ded1e57610908afc1886b2f47 source
-fetch https://github.com/moislang/moil/releases/download/v0.1.0-preview.12/moil-0.1.0-preview.12-darwin-aarch64.tar.gz \
+fetch https://github.com/moi-language/moil/releases/download/v0.1.0-preview.12/moil-0.1.0-preview.12-darwin-aarch64.tar.gz \
     6f0b137ccbc089cc93c80cf0abcd970b7a71a0f5f5fa694d849a5a1f319adc1a cli
 test -x "$work/cli/moil"
 export MOIL="$work/cli/moil" MOIL_SOURCE="$work/source"

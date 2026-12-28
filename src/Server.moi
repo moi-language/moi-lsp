@@ -221,6 +221,14 @@ class Server {
         updateBuffer(current, doc.find("text").text)
     }
 
+    private method projectProperties(folder: string): string {
+        let current = joinPath(folder, "moilang.properties")
+        if Files.exists(current) { return current }
+        let previous = joinPath(folder, "moislang.properties")
+        if Files.exists(previous) { return previous }
+        return ""
+    }
+
     private method analyzeFile(path: string, text: string): FileFacts {
         let facts = analyze(text)
         var folder = path
@@ -231,7 +239,7 @@ class Server {
             let slash = lspLastIndex(folder, "/")
             if slash <= 0 { break }
             folder = lspSlice(folder, 0, slash)
-            if Files.exists(joinPath(folder, "moislang.properties")) {
+            if projectProperties(folder) != "" {
                 facts.projectRoot = folder
                 break
             }
@@ -1351,7 +1359,9 @@ class Server {
                 n = n + 1
             }
         }
-        let lines = TextCodec.split(Files.readText(joinPath(folder, "moislang.properties")), "\n")
+        let configPath = projectProperties(folder)
+        if configPath == "" { return }
+        let lines = TextCodec.split(Files.readText(configPath), "\n")
         var i = 0
         while i < lines.len() {
             let line = lspTrim(lines[i])

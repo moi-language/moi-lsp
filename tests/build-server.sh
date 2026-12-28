@@ -10,7 +10,7 @@ export PATH="$work/bin:$PATH"
 mkdir -p "$work/bin" "$work/server/scripts" "$MOIL_SOURCE/bootstrap/runtime" \
     "$MOIL_SOURCE/bootstrap/src/pipeline" "$MOIL_SOURCE/bootstrap/library"
 cp scripts/platform scripts/build-server scripts/version scripts/library-index.awk "$work/server/scripts/"
-cp -R src runtime VERSION moislang.properties "$work/server/"
+cp -R src runtime VERSION moilang.properties "$work/server/"
 printf '%s\n' '#!/bin/sh' 'test -d "$2"' > "$work/server/scripts/stage-analysis"
 chmod +x "$work/server/scripts/stage-analysis"
 cd "$work/server"
@@ -33,6 +33,7 @@ case "$6" in
     server.s) test "$4" = "${target:-aarch64-apple-darwin}" ;;
     *) exit 1 ;;
 esac
+cmp moilang.properties moislang.properties
 grep -q 'LspInput.isStream' bootstrap/runtime/Host.moi
 touch "$6"
 EOF

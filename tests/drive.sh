@@ -186,12 +186,15 @@ with tempfile.TemporaryDirectory(dir=os.path.join(root, "build")) as workspace:
     external = folder / "external.mon"
     library.rename(external)
     notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": library.as_uri(), "type": 3}]})
-    props = folder / "moislang.properties"
+    legacy = folder / "moislang.properties"
+    legacy.write_text("root.package=customer\nlibrary.paths=absent.mon\n")
+    props = folder / "moilang.properties"
     props.write_text("root.package=customer\nlibrary.paths=external.mon\n")
     notify("textDocument/didOpen", {"textDocument": {"uri": mon_uri, "languageId": "moislang", "version": 3, "text": cart_text.replace("package demo", "package customer")}})
     check("MON library.paths completion", "total" in mon_items())
     notify("textDocument/didClose", {"textDocument": {"uri": mon_uri}})
     props.unlink()
+    legacy.unlink()
     external.unlink()
     notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": external.as_uri(), "type": 3}]})
     # Compiler-emitted dictionary. Completion requires no cached MlBC or source.
@@ -277,6 +280,8 @@ func main(): int {
 diagnostics = change(2, broken)
 check("compiler diagnostics", [(d.get("source"), d.get("code")) for d in diagnostics]
       == [("moil", 4001), ("moil", 4005)])
+check("canonical compiler identifiers", [d["data"]["compilerCode"] for d in diagnostics]
+      == ["MOIL4001", "MOIL4005"])
 check("UTF-16 diagnostic", diagnostics and diagnostics[0]["range"]["start"] == position(broken, "a: bool"))
 
 nested = """package demo

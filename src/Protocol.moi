@@ -178,6 +178,11 @@ class Protocol {
             if item.code > 0 {
                 writer.keyInt("code", item.code)
                 writer.keyString("source", "moil")
+                // Existing code actions use the numeric LSP code.
+                writer.key("data")
+                writer.beginObject()
+                writer.keyString("compilerCode", "MOIL" + lspInt(item.code))
+                writer.endObject()
             } else {
                 writer.keyString("source", "mois-lsp")
             }
