@@ -134,6 +134,53 @@ notify("initialized", {})
 import pathlib, tempfile
 with tempfile.TemporaryDirectory(dir=os.path.join(root, "build")) as workspace:
     folder = pathlib.Path(workspace)
+    (folder / "src").mkdir()
+    (folder / "moislang.properties").write_text("root.package=sample\nsource.dir=src\n")
+    (folder / "mod.lock").write_text("demo.math 1.0.0 Calculator " + "a"*64 + "\n")
+    (folder / "cells.c").write_text("int add_one(int x) { return x + 1; }\n")
+    (folder / "units.cpp").write_text("int value() { return 42; }\n")
+    catalog = folder / "mpkg.native"
+    native = ("# offline catalog\n"
+              "c\tcell-math\tCellMath\tcells.c\n"
+              "cpp\tcell-cpp\tCppMath\tunits.cpp\n"
+              "rust\tcell-rs\tRustMath\thttps://raw.githubusercontent.com/org/repo/" + "a"*40 + "/lib.rs\t" + "b"*64 + "\n"
+              "cpp\tmissing\tMissing\tmissing.cpp\n")
+    catalog.write_text(native)
+    package_uri = (folder / "src" / "Main.moi").as_uri()
+    def package_items(line, column=None, reopen=True):
+        if reopen:
+            content = "package sample\n" + line + "\n"
+            notify("textDocument/didOpen", {"textDocument": {"uri": package_uri, "languageId": "moislang", "version": 1, "text": content}})
+        items = request("textDocument/completion", {
+            "textDocument": {"uri": package_uri},
+            "position": {"line": 1, "character": len(line) if column is None else column}
+        })["result"]["items"]
+        return {item["label"]: item for item in items}
+    check("mpkg language choices", set(package_items("// mpkg add --native ")) == {"c", "cpp", "rust"})
+    check("mpkg locked Moi package", "demo.math" in package_items("// mpkg add demo."))
+    check("mpkg C source", set(package_items("mpkg add --native c cell")) == {"cell-math"})
+    command = "// mpkg add --native cpp cell-"
+    items = package_items(command + "oops", len(command))
+    edit = items.get("cell-cpp", {}).get("textEdit", {})
+    check("mpkg C++ full token edit", set(items) == {"cell-cpp"} and edit.get("newText") == "cell-cpp"
+          and edit.get("range") == {"start": {"line": 1, "character": len(command)-5}, "end": {"line": 1, "character": len(command)+4}})
+    items = package_items("// mpkg add --native rust ")
+    check("mpkg Rust pinned download", set(items) == {"cell-rs"} and "download" in items["cell-rs"]["detail"])
+    check("mpkg ignores missing source", set(package_items(command)) == {"cell-cpp"})
+    for malformed in ("cpp\tcell-cpp\tOther\tunits.cpp\n", "c\tbad\tBad\t../cells.c\n", "c\tbad\tBad\tcells.c\tbad\n"):
+        catalog.write_text(native + malformed)
+        check("mpkg invalid catalog fails closed", not package_items(command, reopen=False))
+    catalog.write_text(native.replace("cell-cpp", "cell-updated"))
+    check("mpkg refreshes identical request", set(package_items(command, reopen=False)) == {"cell-updated"})
+    check("mpkg logged command not expanded", "cell-math" not in package_items('let text = "mpkg add --native c '))
+    check("Moi locked export", "demo.math.Calculator" in package_items("import demo.math.C"))
+    check("uninstalled SDK omitted", "sample.CellMath" not in package_items("import sample.Cell"))
+    (folder / "src" / "CellMath.moi").write_text("package sample\npublic class CellMath {}\n")
+    check("installed SDK import", "sample.CellMath" in package_items("import sample.Cell", reopen=False))
+    check("standard library imports preserved", "moilang.library.io.Console" in package_items("import moilang.library.io.Con"))
+    notify("textDocument/didClose", {"textDocument": {"uri": package_uri}})
+with tempfile.TemporaryDirectory(dir=os.path.join(root, "build")) as workspace:
+    folder = pathlib.Path(workspace)
     contract = folder / "Rate.mon"
     frame = bytes.fromhex("4d4f4e01 0452617465 01 01 06666163746f72 010006 01 057363616c65 0101 01 03 001032")
     contract.write_bytes(frame)

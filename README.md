@@ -174,6 +174,43 @@ An explicit import naming a known inaccessible type reports MOISL6009 even when 
 
 Migrate existing `mois.library.*` imports to `moilang.library.*` and use the matching standard library checkout. To build the program, the compiler still needs the matching package sources on the project's search paths (such as `library.paths` for the standard library). Editor suggestions do not change project configuration.
 
+## Package and native SDK completion
+
+Within a project containing `moislang.properties`, request completion in
+the editor on a command line or a line comment. For example, place the
+cursor after the final hyphen below.
+
+```moi
+// mpkg add --native cpp cell-
+```
+
+The server offers `c`, `cpp` and `rust` after `--native `. After the
+language and a space it offers matching package names from the project's
+`mpkg.native`. A local row such as the following uses literal tabs.
+
+```text
+cpp	cell-math	CellMath	native/cells.cpp
+```
+
+The menu identifies the language, SDK module and local or download origin.
+Local sources must exist. Download entries require the mpkg pinned raw
+GitHub URL and a fifth SHA-256 field. The LSP checks the shape of the pin
+without contacting the host. A malformed or duplicate entry invalidates
+the catalog. The limits are 64 KiB and 512 entries.
+
+Accepting a suggestion replaces only the current token. Installation
+requires running the chosen command in a terminal with mpkg installed.
+Terminal Tab completion belongs to the shell integration. No subprocess
+or network request runs inside the server.
+
+After installation, `import sample.Cell` suggests `sample.CellMath` when
+`root.package=sample` and `CellMath.moi` exists under the configured
+relative `source.dir`. Existing Moi dependencies from `mod.lock` contribute
+package names to `mpkg add ` and exported names to import completion.
+These are local metadata suggestions, with package resolution and
+integrity checks left to mpkg and the compiler. Repeat the completion
+request to pick up catalog, lock or SDK changes.
+
 ## Required imports
 
 Use a Moil checkout with file-local import checks when building the server. Console output requires `import moilang.library.io.Console` and argument access requires `import moilang.library.runtime.process.ProcessArguments` in each file that uses them. The LSP reports missing imports on the identifier. Accept a completion or use the import quick fix to add the declaration. Unresolved types in annotations are errors even when the variable is unused.

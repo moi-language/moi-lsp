@@ -1,0 +1,245 @@
+package mois.lsp
+
+import moilang.library.collections.list.ArrayList
+import moilang.library.runtime.files.CheckedFiles
+import moilang.library.runtime.files.FileMetadata
+import moilang.library.runtime.files.Files
+import mois.lsp.Facts
+import mois.lsp.Json
+import mois.lsp.Protocol
+import mois.lsp.Strings
+import mois.lsp.TextCodec
+
+// Read only local project metadata. Never invoke a shell, fetch a URL or
+// run a package hook while the user is typing.
+class PackageCompletion {
+    private static method bounded(path: string, limit: int): bool {
+        if !Files.exists(path) { return false }
+        let info = CheckedFiles().metadata(path).valueOr(FileMetadata(0, 0, 0, 0))
+        return info.isFile() && info.sizeBytes > 0 && info.sizeBytes <= limit
+    }
+
+    private static method letter(c: int): bool {
+        return (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+    }
+
+    private static method digit(c: int): bool { return c >= 48 && c <= 57 }
+
+    private static method identifier(value: string, module: bool): bool {
+        let bytes = textBytes(value)
+        if bytes.len() == 0 || bytes.len() > 96 || !PackageCompletion.letter(bytes[0]) { return false }
+        if module && (bytes[0] > 90 || bytes.len() > 60 || lspStarts(value, "MoiForeign")) { return false }
+        for c in bytes {
+            if !PackageCompletion.letter(c) && !PackageCompletion.digit(c) && (module || (c != 45 && c != 95)) { return false }
+        }
+        return true
+    }
+
+    private static method hex(value: string, length: int): bool {
+        let bytes = textBytes(value)
+        if bytes.len() != length { return false }
+        for c in bytes {
+            if !PackageCompletion.digit(c) && (c < 97 || c > 102) { return false }
+        }
+        return true
+    }
+
+    private static method safePath(path: string, remote: bool): bool {
+        if lspSize(path) > 1024 { return false }
+        let parts = TextCodec.split(path, "/")
+        var i = 0
+        if remote {
+            if !lspStarts(path, "https://raw.githubusercontent.com/") || parts.len() < 7 || !PackageCompletion.hex(parts[5], 40) { return false }
+            i = 3
+        }
+        while i < parts.len() {
+            let part = parts[i]
+            if part == "" || part == "." || part == ".." || lspStarts(part, "-") { return false }
+            for c in textBytes(part) {
+                if !PackageCompletion.letter(c) && !PackageCompletion.digit(c) && c != 45 && c != 46 && c != 95 { return false }
+            }
+            i = i + 1
+        }
+        return true
+    }
+
+    // Validate all rows before exposing even a single candidate. A missing
+    // local source affects just that row. Invalid metadata rejects the unit.
+    private static method catalog(folder: string, rows: ArrayList<string>): bool {
+        let path = folder + "/mpkg.native"
+        if !PackageCompletion.bounded(path, 65536) { return false }
+        let input = CheckedFiles().readLines(path)
+        if !input.isSuccess() { return false }
+        let empty: string[] = []
+        let keys = ArrayList<string>()
+        for line in input.valueOr(empty) {
+            if line == "" || lspStarts(line, "#") { continue }
+            if keys.count() >= 512 { return false }
+            let fields = TextCodec.split(line, "\t")
+            if fields.len() != 4 && fields.len() != 5 { return false }
+            let lang = fields[0]
+            let file = fields[3]
+            if lang != "c" && lang != "cpp" && lang != "rust" { return false }
+            if !PackageCompletion.identifier(fields[1], false) || !PackageCompletion.identifier(fields[2], true) { return false }
+            if (lang == "c" && !lspEnds(file, ".c")) || (lang == "cpp" && !lspEnds(file, ".cpp")) || (lang == "rust" && !lspEnds(file, ".rs")) { return false }
+            if fields.len() == 5 && !PackageCompletion.hex(fields[4], 64) { return false }
+            if !PackageCompletion.safePath(file, fields.len() == 5) { return false }
+            let key = lang + "/" + fields[1]
+            var i = 0
+            while i < keys.count() {
+                if keys.get(i, "") == key { return false }
+                i = i + 1
+            }
+            keys.add(key)
+            rows.add(line)
+        }
+        return true
+    }
+
+    private static method item(writer: JsonWriter, facts: FileFacts, start: int, offset: int, label: string, detail: string): void {
+        var end = offset
+        while end < facts.bytes.len() {
+            let c = facts.bytes[end]
+            if !PackageCompletion.letter(c) && !PackageCompletion.digit(c) && c != 45 && c != 46 && c != 95 { break }
+            end = end + 1
+        }
+        writer.beginObject()
+        writer.keyString("label", label)
+        writer.keyString("detail", detail)
+        writer.keyString("sortText", label)
+        writer.keyInt("kind", 9)
+        writer.key("textEdit")
+        writer.beginObject()
+        writer.key("range")
+        Protocol.writeRange(writer, facts, start, end)
+        writer.keyString("newText", label)
+        writer.endObject()
+        writer.endObject()
+    }
+
+    private static method qualified(value: string): bool {
+        if lspSize(value) > 128 { return false }
+        var first = true
+        for c in textBytes(value) {
+            if c == 46 {
+                if first { return false }
+                first = true
+            } else {
+                if !PackageCompletion.letter(c) && c != 95 && (first || !PackageCompletion.digit(c)) { return false }
+                first = false
+            }
+        }
+        return !first
+    }
+
+    private static method locked(writer: JsonWriter, facts: FileFacts, offset: int, prefix: string, importing: bool): void {
+        let path = facts.projectRoot + "/mod.lock"
+        if !PackageCompletion.bounded(path, 65536) { return }
+        let start = offset - lspSize(prefix)
+        var count = 0
+        for row in TextCodec.split(Files.readText(path), "\n") {
+            let fields = TextCodec.split(lspTrim(row), " ")
+            if fields.len() < 4 || !PackageCompletion.qualified(fields[0]) { continue }
+            let names = TextCodec.split(fields[2], ",")
+            let hashes = TextCodec.split(fields[3], ",")
+            if names.len() != hashes.len() || names.len() > 64 { continue }
+            var i = 0
+            while i < names.len() {
+                var label = fields[0]
+                if importing { label = label + "." + names[i] }
+                if PackageCompletion.qualified(label) && lspStarts(label, prefix) && PackageCompletion.hex(hashes[i], 64) {
+                    PackageCompletion.item(writer, facts, start, offset, label, "Moi · mod.lock")
+                    count = count + 1
+                    if count >= 128 { return }
+                }
+                if !importing { break }
+                i = i + 1
+            }
+        }
+    }
+
+    public static method imports(writer: JsonWriter, facts: FileFacts, offset: int): void {
+        let folder = facts.projectRoot
+        if folder == "" { return }
+        let line = lspPart(facts.bytes, facts.lineStarts[facts.lineIndex(offset)], offset)
+        let prefix = lspTrim(lspSlice(lspTrim(line), 6, lspSize(line)))
+        PackageCompletion.locked(writer, facts, offset, prefix, true)
+        let rows = ArrayList<string>()
+        if !PackageCompletion.catalog(folder, rows) { return }
+        var root = ""
+        var directory = "."
+        let config = folder + "/moislang.properties"
+        if !PackageCompletion.bounded(config, 65536) { return }
+        for property in TextCodec.split(Files.readText(config), "\n") {
+            let parts = TextCodec.split(property, "=")
+            if parts.len() != 2 { continue }
+            let key = lspTrim(parts[0])
+            if key == "root.package" { root = lspTrim(parts[1]) }
+            if key == "source.dir" { directory = lspTrim(parts[1]) }
+        }
+        if !PackageCompletion.qualified(root) || (directory != "." && !PackageCompletion.safePath(directory, false)) { return }
+        let emitted = ArrayList<string>()
+        for row in rows.snapshot() {
+            let fields = TextCodec.split(row, "\t")
+            let label = root + "." + fields[2]
+            if !lspStarts(label, prefix) || !PackageCompletion.bounded(folder + "/" + directory + "/" + fields[2] + ".moi", 1048576) { continue }
+            var i = 0
+            while i < emitted.count() && emitted.get(i, "") != label { i = i + 1 }
+            if i != emitted.count() { continue }
+            emitted.add(label)
+            PackageCompletion.item(writer, facts, offset - lspSize(prefix), offset, label, "Moi SDK · " + fields[0] + " · " + fields[1])
+        }
+    }
+
+    public static method command(writer: JsonWriter, facts: FileFacts, offset: int): bool {
+        var i = facts.lineStarts[facts.lineIndex(offset)]
+        if offset - i > 512 { return false }
+        while i < offset && (facts.bytes[i] == 32 || facts.bytes[i] == 9) { i = i + 1 }
+        if i + 1 < offset && facts.bytes[i] == 47 && facts.bytes[i + 1] == 47 {
+            i = i + 2
+            while i < offset && (facts.bytes[i] == 32 || facts.bytes[i] == 9) { i = i + 1 }
+        }
+        if i + 4 >= offset || facts.bytes[i] != 109 || lspPart(facts.bytes, i, i + 4) != "mpkg" { return false }
+        var token = 0
+        var language = ""
+        while i < offset {
+            let from = i
+            while i < offset && facts.bytes[i] != 32 && facts.bytes[i] != 9 { i = i + 1 }
+            if i == offset { i = from; break }
+            let word = lspPart(facts.bytes, from, i)
+            if token == 0 && word != "mpkg" { return false }
+            if token == 1 && word != "add" { return false }
+            if token == 2 && word != "--native" { return false }
+            if token == 3 { language = word }
+            if token > 3 { return false }
+            token = token + 1
+            while i < offset && (facts.bytes[i] == 32 || facts.bytes[i] == 9) { i = i + 1 }
+        }
+        let prefix = lspPart(facts.bytes, i, offset)
+        if token == 2 {
+            if lspStarts("--native", prefix) { PackageCompletion.item(writer, facts, i, offset, "--native", "mpkg · C, C++, Rust") }
+            if facts.projectRoot != "" { PackageCompletion.locked(writer, facts, offset, prefix, false) }
+            return true
+        }
+        if token == 3 {
+            for lang in ["c", "cpp", "rust"] {
+                if lspStarts(lang, prefix) { PackageCompletion.item(writer, facts, i, offset, lang, "mpkg · --native") }
+            }
+            return true
+        }
+        if token != 4 { return false }
+        let rows = ArrayList<string>()
+        if facts.projectRoot == "" || !PackageCompletion.catalog(facts.projectRoot, rows) { return true }
+        for row in rows.snapshot() {
+            let fields = TextCodec.split(row, "\t")
+            if fields[0] != language || !lspStarts(fields[1], prefix) { continue }
+            var origin = "download"
+            if fields.len() == 4 {
+                if !PackageCompletion.bounded(facts.projectRoot + "/" + fields[3], 1048576) { continue }
+                origin = "local"
+            }
+            PackageCompletion.item(writer, facts, i, offset, fields[1], language + " · " + fields[2] + " · " + origin)
+        }
+        return true
+    }
+}
