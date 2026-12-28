@@ -58,7 +58,9 @@ enum LspTokenKind {
     LineComment,
     BlockComment,
     Character,
-    Invalid
+    Invalid,
+    InterpolationStart,
+    InterpolationEnd
 }
 
 func lspTokenId(value: LspTokenKind): int {
@@ -119,7 +121,9 @@ func lspTokenId(value: LspTokenKind): int {
         LspTokenKind.LineComment -> 100,
         LspTokenKind.BlockComment -> 101,
         LspTokenKind.Character -> 102,
-        LspTokenKind.Invalid -> 103
+        LspTokenKind.Invalid -> 103,
+        LspTokenKind.InterpolationStart -> 104,
+        LspTokenKind.InterpolationEnd -> 105
     }
 }
 

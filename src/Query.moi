@@ -435,10 +435,26 @@ class Query {
         var data: int[] = []
         var prevLine = 0
         var prevChar = 0
+        var interpolation = 0
         var index = 0
         while index < facts.tokens.len() {
             let token = lspTokenAt(facts.tokens, index)
-            let tokenType = semanticType(facts, token)
+            var tokenType = semanticType(facts, token)
+            if token.kind == lspTokenId(LspTokenKind.InterpolationStart) {
+                interpolation = interpolation + 1
+                tokenType = 18
+            } else if token.kind == lspTokenId(LspTokenKind.InterpolationEnd) {
+                interpolation = interpolation - 1
+                tokenType = 18
+            } else if interpolation > 0 {
+                if token.kind == lspTokenId(LspTokenKind.Identifier) {
+                    let member = index > 0 && facts.tokens[index - 1].kind == lspTokenId(LspTokenKind.Dot)
+                    let call = index + 1 < facts.tokens.len() && facts.tokens[index + 1].kind == lspTokenId(LspTokenKind.OpenParen)
+                    if member && call { tokenType = 12 }
+                    else if member { tokenType = 9 }
+                    else if call && tokenType == 8 { tokenType = 11 }
+                } else if tokenType < 0 { tokenType = 18 }
+            }
             if tokenType >= 0 {
                 let line = facts.positionLine(token.start)
                 let character = facts.positionCharacter(token.start)
