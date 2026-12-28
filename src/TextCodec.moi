@@ -2,7 +2,7 @@ package mois.lsp
 
 import mois.lsp.Strings
 
-// Byte-oriented text helpers. Moislang strings index UTF-8 bytes. FileFacts converts LSP positions.
+// Byte-oriented text helpers. Moi strings index UTF-8 bytes. FileFacts converts LSP positions.
 class TextCodec {
     public static method piece(text: string, index: int): string {
         if index < 0 || index >= lspSize(text) {

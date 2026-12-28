@@ -11,7 +11,7 @@ fi
 printf '%s\n' "$version" > VERSION
 scripts/version "$tag" >/dev/null
 git add VERSION
-message="release: Mois LSP $tag (run $GITHUB_RUN_ID)"
+message="release: Moi LSP $tag (run $GITHUB_RUN_ID)"
 if [ -n "$existing" ]; then
     # Retry after an atomic push succeeded but GitHub publication failed.
     commit=$(git rev-parse "refs/tags/$tag^{commit}")
@@ -24,7 +24,7 @@ else
     git config user.name "$GITHUB_ACTOR"
     git config user.email "$GITHUB_ACTOR_ID+$GITHUB_ACTOR@users.noreply.github.com"
     git commit -m "$message" -- VERSION
-    git tag -a "$tag" -m "Mois LSP $version"
+    git tag -a "$tag" -m "Moi LSP $version"
     git push --atomic origin HEAD:refs/heads/master "refs/tags/$tag"
     commit=$(git rev-parse HEAD)
 fi

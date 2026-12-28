@@ -1,20 +1,30 @@
-# mois-lsp
+# Moi language server
 
-Language server for Moislang (`.moi`). The server is written in Moislang and speaks LSP over stdin and stdout.
+The Moi language server (`mois-lsp`) is written in Moi and speaks LSP over stdin and stdout.
+
+Use `moilang.properties` in new projects. The server checks the nearest
+project directory first and prefers `moilang.properties` when the old
+`moislang.properties` file is also present. The build stages both names
+from one manifest for older SDKs. Existing client settings, executable
+names and release archives remain compatible.
+
+Compiler diagnostics include the CLI identifier in `data.compilerCode`
+(for example `MOIL4001`). The LSP `code` field remains numeric so clients
+can continue matching existing code actions.
 
 ## Install without cloning
 
 The POSIX installer selects Linux x86-64, Linux ARM64 or Apple Silicon macOS from the host. Downloads require a release whose SHA256SUMS contains that exact archive. Earlier releases only contain the macOS archive. For a prerelease, select its exact version or use a trusted local build.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/moislang/moi-lsp/master/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/moi-language/moi-lsp/master/install.sh | sh
 "$HOME/.local/bin/mois-lsp" --self-test
 ```
 
 To select a published version, including a prerelease, set `MOIS_LSP_VERSION` on the receiving shell. Replace the example tag with an available release.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/moislang/moi-lsp/master/install.sh | MOIS_LSP_VERSION=v1.1.0 sh
+curl -fsSL https://raw.githubusercontent.com/moi-language/moi-lsp/master/install.sh | MOIS_LSP_VERSION=v1.1.0 sh
 ```
 
 The installer checks the archive against the release SHA-256 manifest and runs the server self-test before replacing the executable. Until the first stable release, the default installation builds a pinned source snapshot using Apple Command Line Tools (`xcode-select --install`). Explicit versions always require a binary release. Add `$HOME/.local/bin` to PATH or configure the absolute path in your editor, then restart its language server.
@@ -22,7 +32,7 @@ The installer checks the archive against the release SHA-256 manifest and runs t
 To remove only the server, run
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/moislang/moi-lsp/master/uninstall.sh | sh
+curl -fsSL https://raw.githubusercontent.com/moi-language/moi-lsp/master/uninstall.sh | sh
 ```
 
 For a custom location, replace `| sh` in both commands with `| PREFIX="$HOME/tools" sh`. This installs into `$HOME/tools/bin`. Neither script edits shell profiles or editor settings.
@@ -88,7 +98,7 @@ make test-compiler
 
 Use `scripts/ci-toolchain` for a reproducible build with Moil preview.12 and its matching sources. Functions and methods with no return value use `void`. The editor reports the retired `unit` type and offers a quick fix to replace it with `void`.
 
-Moil reads `moislang.properties` in the staged project and resolves the qualified entry `mois.lsp.Main` under `src`. The build runs `moil build mois.lsp.Main --emit-asm aarch64-apple-darwin -o server.s`. To add a dependency, import its file from the module that needs it. For example, `import mois.lsp.Facts` loads `src/Facts.moi`, including `FileFacts` and `Symbol`. Follow the filename even when it differs from the type name.
+Moil reads `moilang.properties` in the staged project and resolves the qualified entry `mois.lsp.Main` under `src`. The build runs `moil build mois.lsp.Main --emit-asm aarch64-apple-darwin -o server.s`. To add a dependency, import its file from the module that needs it. For example, `import mois.lsp.Facts` loads `src/Facts.moi`, including `FileFacts` and `Symbol`. Follow the filename even when it differs from the type name.
 
 ```sh
 make bootstrap-tree
@@ -140,9 +150,9 @@ Each successful build provides the `editor-plugins` artifact. Releases attach th
 | JetBrains | `snovalang-jetbrains.zip` | Use **Plugins → Install Plugin from Disk** in an IDE with the LSP API and TextMate support (2025.2+). |
 | Zed | `snovalang-zed.tar.gz` | Quit Zed and extract the archive into its installed extensions directory. It contains the `snovalang/` directory with the WASM extension and both grammars. |
 
-Install `mois-lsp` separately and reopen a `.moi` file. If a GUI editor cannot find the executable on PATH, set its absolute path in VS Code (`mois.lsp.serverPath`), JetBrains (**Languages & Frameworks → Snovalang → Language Server**) or Zed (`lsp.mois.binary.path`).
+Install `mois-lsp` separately and reopen a `.moi` file. If a GUI editor cannot find the executable on PATH, set its absolute path in VS Code (`mois.lsp.serverPath`), JetBrains (**Languages & Frameworks → Moi → Language Server**) or Zed (`lsp.mois.binary.path`).
 
-The clients retain their existing identifiers and versions for upgrade compatibility. To update them, change `EDITOR_REVISION` in the workflow to a tested commit of [moislang/editor-extensions](https://github.com/moislang/editor-extensions). The build checks the VS Code client against the exact server archive, runs JetBrains tests, and verifies all three package manifests. Publishing to editor marketplaces stays in the extensions repository.
+The clients retain their existing identifiers and versions for upgrade compatibility. To update them, change `EDITOR_REVISION` in the workflow to a tested commit of [moi-language/editor-extensions](https://github.com/moi-language/editor-extensions). The build checks the VS Code client against the exact server archive, runs JetBrains tests, and verifies all three package manifests. Publishing to editor marketplaces stays in the extensions repository.
 
 
 `scripts/build-server` links the reachable analysis modules into the server and stages a private runtime copy for streaming stdin. The compiler checkout and its CLI stay unchanged. The server has its own entry point and contains no compiler command dispatcher.
@@ -155,9 +165,9 @@ When Moil returns a whole line for error 3001, the server uses the compiler's na
 
 The build indexes classes, functions, interfaces, structs and traits from the selected Moil checkout under `bootstrap/library`. Member signatures are parsed on demand. The executable includes this snapshot and the intrinsic `Console` and `Reflection` APIs. No compiler process or library checkout is needed for completion. Rebuild to refresh the snapshot.
 
-The server links the compiler analysis API privately. Imports under `builtin.*` are rejected with MOISL4033. Compiler classes follow the same visibility rules as other classes. A private class stays in its file, an unmarked class stays in its project, and a public class is available across projects. The nearest `moislang.properties` identifies the project. Without a configuration, both the directory and package must match for unmarked classes.
+The server links the compiler analysis API privately. Imports under `builtin.*` are rejected with MOIL4033. Compiler classes follow the same visibility rules as other classes. A private class stays in its file, an unmarked class stays in its project, and a public class is available across projects. The nearest `moilang.properties` identifies the project. Without a configuration, both the directory and package must match for unmarked classes.
 
-An explicit import naming a known inaccessible type reports MOISL6009 even when unused. Package imports expose only visible declarations. Opening, editing or closing a provider refreshes diagnostics for open importers. An unknown import alone is not evidence of an access violation because the editor index may be incomplete.
+An explicit import naming a known inaccessible type reports MOIL6009 even when unused. Package imports expose only visible declarations. Opening, editing or closing a provider refreshes diagnostics for open importers. An unknown import alone is not evidence of an access violation because the editor index may be incomplete.
 
 - Type `InMp` to find `IntMap` by abbreviation.
 - Prefix matches rank ahead of subsequence matches. Within each group, local variables and visible declarations rank ahead of new imports. Start typing to include functions outside the current scope.
@@ -298,8 +308,8 @@ as in `let e: Empty<int> = Empty()` for `class Empty<T> {}`.
 An explicit type argument must satisfy all declared bounds, including
 those on nested types. Repeated occurrences of the same inferred
 parameter must agree. Use explicit arguments if the inputs do not
-determine every parameter. MOISL4030 indicates a type argument count
-mismatch in a call. MOISL4031 indicates missing inference information.
+determine every parameter. MOIL4030 indicates a type argument count
+mismatch in a call. MOIL4031 indicates missing inference information.
 
 Hover and completion details for locals use the compiler's inferred
 type, so `box` displays as `Box<Pair<string, int32>>`. Signature help

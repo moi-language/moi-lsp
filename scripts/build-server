@@ -20,9 +20,11 @@ awk '/let text = Host.readFile\(path\)/ {
     changes++
 } {print} END {if (changes != 1) exit 1}' "$compiler/bootstrap/runtime/Host.moi" > "$stage/bootstrap/runtime/Host.moi"
 sed '/^package /d' runtime/Stdin.moi >> "$stage/bootstrap/runtime/Host.moi"
-cp moislang.properties "$stage/"
+cp moilang.properties "$stage/"
 cp -R "$compiler/bootstrap/library" "$stage/bootstrap/"
-printf "\nlibrary.paths=bootstrap/library\n" >> "$stage/moislang.properties"
+printf "\nlibrary.paths=bootstrap/library\n" >> "$stage/moilang.properties"
+# Keep the pinned pre-rename SDK working without two source manifests.
+cp "$stage/moilang.properties" "$stage/moislang.properties"
 cp -R src "$stage/"
 scripts/stage-analysis "$compiler" "$stage/src"
 printf 'package mois.lsp\nfunc serverVersion(): string { return "%s" }\n' "$version" > "$stage/src/Version.moi"

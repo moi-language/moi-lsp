@@ -1,4 +1,4 @@
-module github.com/moislang/moi-lsp https://github.com/moislang/moi-lsp
+module github.com/moi-language/moi-lsp https://github.com/moi-language/moi-lsp
 
 snova "1.0.0"
 
