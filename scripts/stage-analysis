@@ -12,8 +12,8 @@ module() {
         echo 'package mois.lsp'
         sed -n '/^import /p' "$@" | sed '
             /^import moilang\.library\.runtime\.Runtime$/d
-            s/^import mois\.compiler\.analysis\.result.*/import mois.lsp.AnalysisResult/
-            s/^import mois\.compiler\.\([^.]*\).*/import mois.lsp.Analyzer_\1/
+            s/^import mois\{0,1\}\.compiler\.analysis\.result.*/import mois.lsp.AnalysisResult/
+            s/^import mois\{0,1\}\.compiler\.\([^.]*\).*/import mois.lsp.Analyzer_\1/
         ' | LC_ALL=C sort -u
         for source do
             # Backport the removal of phase 44 from the pinned preview.

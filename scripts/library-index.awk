@@ -49,6 +49,7 @@ BEGIN {
 FNR == 1 {
     if (NR > 1) emit()
     body = pkg = names = pending = deps = owner = bindings = ""
+    template = ""
     block = 0
     file = FILENAME
     sub(/^.*[\/\\]/, "", file)
@@ -125,9 +126,43 @@ inType && (/^[ \t]+public[ \t]+(constructor[ \t]*\(|((static|pulsar|override)[ \
     sub(/[ \t]*\{.*/, "")
     body = body doc quoted($0 (contract ? "" : " {}"))
 }
+# Retain the standard library's two-field template contracts separately from
+# the declaration text so older embedded analyzers can still read the index.
+function optionValue(line,key,    value) {
+    if (!match(line,key "[ ]*=[ ]*\"[^\"]+\"")) return ""
+    value=substr(line,RSTART,RLENGTH)
+    sub(/^[^"]*"/,"",value)
+    sub(/"$/,"",value)
+    return value
+}
+/^[ \t]*@CompilationTime\(/ { template=$0; next }
+template && /^[ \t]*public static method / {
+    pattern=optionValue(template,"pattern")
+    boundary=optionValue(template,"optionalFrom")
+    wrapper=optionValue(template,"wrapper")
+    sourceName=optionValue(template,"source")
+    targetName=optionValue(template,"target")
+    template=""
+    if (!index($0,"(" sourceName ": string, " targetName ": func(")) next
+    if (pattern !~ /^.[^{}][{][[:alnum:]_]+:identifier[}].[{][[:alnum:]_]+:type(Name)?[}]$/) next
+    methodName=$4
+    sub(/[<(].*/, "", methodName)
+    fixed=$0
+    sub("^.*" targetName ": func[(]","",fixed)
+    sub(/, ParameterPack\).*/,"",fixed)
+    if (fixed !~ /^[a-zA-Z_][a-zA-Z_0-9]*<T>$/) next
+    sep=substr(pattern,index(pattern,"}")+1,1)
+    if ((substr(pattern,1,2) sep boundary wrapper) ~ /["\\$]/) next
+    metadata=metadata "    if path == \"" pkg "." file "\" && name == \"" methodName "\" { return [\"" substr(pattern,1,1) "\",\"" substr(pattern,2,1) "\",\"" sep "\",\"" boundary "\",\"" wrapper "\",\"" substr(fixed,1,length(fixed)-3) "\"] }\n"
+}
 END {
     emit()
     if (count) print "}"
+    print "func lspTemplatePattern(path: string, name: string): string[] {"
+    printf "%s", metadata
+    print "    var empty: string[] = []"
+    print "    return empty"
+    print "}"
     print "func lspLibraryIndex(modules: Document[]): void {"
     for (page = 1; page <= pages; page++) print "    lspLibraryPage" page "(modules)"
     print "}"

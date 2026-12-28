@@ -14,6 +14,7 @@ import mois.lsp.Lexer
 import mois.lsp.Library
 import mois.lsp.Moidoc
 import mois.lsp.OverrideCompletion
+import mois.lsp.TemplateCompletion
 import mois.lsp.MonSource
 import mois.lsp.SourceHeader
 import mois.lsp.Protocol
@@ -584,6 +585,7 @@ class Server {
             let context = params.find("context")
             let space = context.find("triggerCharacter").text == " "
             if Moidoc.complete(facts, offset, writer) { incomplete = true }
+            else if TemplateCompletion.complete(writer, facts, offset, snippets) { incomplete = true }
             else if query.insideTrivia(facts, offset) || OverrideCompletion.complete(writer, facts, selection, offset, snippets) { incomplete = true }
             else if selection.defining(facts) == false && Library.importItems(modules, writer, facts, offset) { incomplete = true }
             else if space == false && selection.defining(facts) == false {

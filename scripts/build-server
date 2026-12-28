@@ -25,6 +25,9 @@ cp -R "$compiler/bootstrap/library" "$stage/bootstrap/"
 printf "\nlibrary.paths=bootstrap/library\n" >> "$stage/moilang.properties"
 # Keep the pinned pre-rename SDK working without two source manifests.
 cp "$stage/moilang.properties" "$stage/moislang.properties"
+if [ -f "$stage/bootstrap/library/moilang.properties" ]; then
+    cp "$stage/bootstrap/library/moilang.properties" "$stage/bootstrap/library/moislang.properties"
+fi
 cp -R src "$stage/"
 scripts/stage-analysis "$compiler" "$stage/src"
 printf 'package mois.lsp\nfunc serverVersion(): string { return "%s" }\n' "$version" > "$stage/src/Version.moi"
