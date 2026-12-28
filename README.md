@@ -416,3 +416,15 @@ Positions and semantic token lengths use UTF-16. The server accepts incremental 
 | `runtime/Stdin.moi` | Native chunk reader for stdio |
 | `src/Transport.moi` | `Content-Length` framing |
 | `src/Protocol.moi` | Capability and result encoding |
+
+### Template completion
+
+Build the server against a compiler source tree with the annotated standard
+library. In an imported HttpRoute method, request completion after the slash
+in a path literal for a named capture. After the first comma, choose
+`Generate GET handler` (or the selected verb). The typed callback preserves
+the request argument and wraps optional captures after the boundary.
+The compact SDK index currently recognizes single-line declarations with
+one generic fixed prefix and a trailing ParameterPack. Project-local patterns
+and arbitrary transforms are outside this index. Test with
+`python3 tests/template-completion.py build/mois-lsp`.

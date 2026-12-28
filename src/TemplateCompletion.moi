@@ -1,0 +1,116 @@
+package mois.lsp
+
+import mois.lsp.Access
+import mois.lsp.EditorKinds
+import mois.lsp.Facts
+import mois.lsp.Json
+import mois.lsp.LibraryIndex
+import mois.lsp.Protocol
+import mois.lsp.Strings
+
+// Call sites, receiver names and literal ranges belong to the document snapshot.
+// The SDK index supplies the grammar. Never insert source text as snippet syntax.
+class TemplateCompletion {
+    private static method offer(writer: JsonWriter, facts: FileFacts, offset: int, label: string, detail: string, value: string, snippets: bool): void {
+        writer.beginObject()
+        writer.keyString("label", label)
+        writer.keyInt("kind", lspCompletionId(LspCompletionKind.Function))
+        writer.keyString("detail", detail)
+        if snippets { writer.keyInt("insertTextFormat", 2) }
+        writer.key("textEdit")
+        writer.beginObject()
+        writer.key("range")
+        Protocol.writeRange(writer, facts, offset, offset)
+        writer.keyString("newText", value)
+        writer.endObject()
+        writer.endObject()
+    }
+
+    private static method parameters(path: string, spec: string[], args: string): string {
+        let bytes = textBytes(path)
+        if bytes.len() > 16384 { return "" }
+        var signature = "request"
+        if args != "" { signature = signature + ": " + spec[5] + args }
+        var optional = false
+        var used = "/request/"
+        var i = 0
+        var count = 0
+        while i < bytes.len() {
+            let first = i
+            while i < bytes.len() && lspByte(bytes,i) != spec[0] && lspByte(bytes,i) != spec[3] { i = i + 1 }
+            if first < i && lspByte(bytes,first) == spec[1] {
+                let nameStart = first + 1
+                var p = nameStart
+                while p < i && lspIdentByte(bytes[p]) { p = p + 1 }
+                if p == nameStart || p + 1 >= i || lspByte(bytes,p) != spec[2] { return "" }
+                if bytes[nameStart] >= 48 && bytes[nameStart] <= 57 { return "" }
+                let name = lspPart(bytes,nameStart,p)
+                if lspContains(used,"/" + name + "/") || count >= 128 { return "" }
+                used = used + name + "/"
+                count = count + 1
+                p = p + 1
+                let start = p
+                var depth = 0
+                while p < i {
+                    if bytes[p] == 60 { depth = depth + 1 }
+                    else if bytes[p] == 62 { depth = depth - 1 }
+                    else if !lspIdentByte(bytes[p]) && (bytes[p] != 44 || depth == 0) { return "" }
+                    if depth < 0 || depth > 16 { return "" }
+                    p = p + 1
+                }
+                if depth != 0 { return "" }
+                var ty = lspPart(bytes,start,i)
+                if optional { ty = spec[4] + "<" + ty + ">" }
+                signature = signature + ", " + name + ": " + ty
+            }
+            if i < bytes.len() && lspByte(bytes,i) == spec[3] {
+                if optional { return "" }
+                optional = true
+            }
+            i = i + 1
+        }
+        return signature
+    }
+
+    public static method complete(writer: JsonWriter, facts: FileFacts, offset: int, snippets: bool): bool {
+        var index = facts.calls.len() - 1
+        while index >= 0 {
+            let call = lspCallSiteAt(facts.calls,index)
+            index = index - 1
+            if offset <= call.open || offset > call.close || call.useIndex < 0 || call.useIndex >= facts.uses.len() { continue }
+            let use = lspIdentUseAt(facts.uses,call.useIndex)
+            if use.receiver == "" { return false }
+            for entry in facts.imports {
+                if !lspEnds(entry.path,"." + use.receiver) { continue }
+                let spec = lspTemplatePattern(entry.path,call.name)
+                if spec.len() != 6 { continue }
+                let pos = facts.tokenBefore(call.open + 1) + 1
+                if pos < 0 || pos >= facts.tokens.len() { return false }
+                let token = lspTokenAt(facts.tokens,pos)
+                if token.kind != lspTokenId(LspTokenKind.StringLiteral) || offset <= token.start { return false }
+                if offset < token.end() || (offset == token.end() && facts.bytes[offset-1] != 34) {
+                    let before = lspPart(facts.bytes,token.start+1,offset)
+                    var lead = spec[0] + spec[1]
+                    if lspEnds(before,spec[0]) { lead = spec[1] }
+                    if lspEnds(before,spec[0] + spec[1]) { lead = "" }
+                    var value = "id" + spec[2] + "int32"
+                    if snippets { value = "$" + "{1:id}" + spec[2] + "$" + "{2:int32}" }
+                    TemplateCompletion.offer(writer,facts,offset,"path parameter",call.name + " template",lead + value,snippets)
+                    if spec[3] != "" && !lspContains(before,spec[3]) && lead != "" {
+                        TemplateCompletion.offer(writer,facts,offset,"optional path parameter",spec[4],spec[3] + spec[0] + spec[1] + value,snippets)
+                    }
+                    return true
+                }
+                if call.commas.len() == 0 || offset <= call.commas[0] || lspTrim(lspPart(facts.bytes,call.commas[0]+1,offset)) != "" { return false }
+                let path = lspPart(facts.bytes,token.start+1,token.end()-1)
+                let signature = TemplateCompletion.parameters(path,spec,call.typeArgs)
+                if signature == "" { return false }
+                let handler = "(" + signature + ") -> "
+                TemplateCompletion.offer(writer,facts,offset,"Generate " + call.name + " handler",handler + "void",handler + "{\n    \n}",false)
+                return true
+            }
+            return false
+        }
+        return false
+    }
+}
