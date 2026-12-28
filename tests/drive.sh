@@ -336,6 +336,31 @@ def fixes(text, name):
     return at("codeAction", position(text, name), range=span(text, name),
               context={"diagnostics": []})
 
+# Semantic ranges, including delimiters, must stay ordered in UTF-16 columns.
+inter_uri = "file:///tmp/Interpolation.moi"
+literal = r'"🚲 \${escaped} ${order}: ${bike.vehicle()} / ${small + 2} ${"x${small}"}"'
+notify("textDocument/didOpen", {"textDocument": {"uri": inter_uri, "version": 1,
+       "languageId": "moi", "text": "package demo\nfunc display(): string {\nreturn " + literal + "\n}"}})
+encoded = request("textDocument/semanticTokens/full", {"textDocument": {"uri": inter_uri}})["result"]["data"]
+legend = caps["semanticTokensProvider"]["legend"]["tokenTypes"]
+row = column = end = 0
+parts = []
+raw = ("return " + literal).encode("utf-16-le")
+for i in range(0, len(encoded), 5):
+    delta, char, size, kind, _ = encoded[i:i+5]
+    row += delta
+    column = char if delta else column + char
+    if row == 2:
+        assert size > 0 and column >= end
+        end = column + size
+        parts.append((raw[column*2:end*2].decode("utf-16-le"), legend[kind]))
+check("interpolation literal and escape", (r'"🚲 \${escaped} ', "string") in parts)
+check("interpolation delimiters", parts.count(("${", "operator")) == parts.count(("}", "operator")) == 5)
+check("interpolation expression", ("bike", "variable") in parts and ("vehicle", "method") in parts
+      and ("+", "operator") in parts and ("2", "number") in parts and parts.count(("small", "variable")) == 2)
+notify("textDocument/didClose", {"textDocument": {"uri": inter_uri}})
+read_message()
+
 # Compare actual LSP navigation to the self-hosted compiler's checked-in snapshot.
 if os.environ.get("MOIL_FIXTURES"):
     # A nested empty object or array must consume only its own delimiter.
